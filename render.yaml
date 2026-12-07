@@ -38,7 +38,7 @@ services:
       - key: DATABASE_URL
         sync: false   # URL Neon saisie dans le dashboard
       - key: DJANGO_SETTINGS_MODULE
-        value: config.settings.production
+        value: config.production
       - key: SECRET_KEY
         generateValue: true
       - key: ALLOWED_HOSTS

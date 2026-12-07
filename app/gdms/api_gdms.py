@@ -21,9 +21,9 @@ class GdmsService(BaseService):
         self.code = "GDMS"
         # Variable dédiée : "SECRET_KEY" est déjà la clé secrète de Django.
         self.secret_key = os.getenv("GWN_SECRET_KEY", "")
-        self.app_id = os.getenv('APP_ID',668208)
-        self.admin_user_id = int(os.getenv("ADMIN_USER_ID",153246))
-        self.organization_id = int(os.getenv("ORGANIZATION_ID",163540))
+        self.app_id = os.getenv('APP_ID')
+        self.admin_user_id = int(os.getenv("ADMIN_USER_ID"))
+        self.organization_id = int(os.getenv("ORGANIZATION_ID"))
 
         self._token: str | None = None
         self._token_expires_at: float = 0.0
