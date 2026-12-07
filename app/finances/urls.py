@@ -1,106 +1,54 @@
-from ninja import Router
-from ninja.pagination import paginate, LimitOffsetPagination
+from ninja import Header, Query, Router
+
+from app.finances.schemas import WithdrawalIn, WithdrawalListOut, WithdrawalOut
+from app.finances.services import list_network_withdrawals, request_withdrawal
 from app.permissions.checker import PermissionsChecker
 from app.permissions.enum_permissions import PermissionsEnum
 
-from app.finances.schemas import (
-    InfoDepositOut,
-    InfoDepositRetrieve,
-    WindrawSchemas,
-    ResponseWindrawSchemas,
-    WindrawBaseSchema,
-    WindrawOutSchema
-)
-from app.finances.services import (
-    info_deposit_list,
-    info_deposit_retrive,
-    windraw_service,
-    historique_windraw_service,
-    windraw_retrieve_service
-    )
+finances_router = Router(tags=["Finances"])
 
-
-finances_router = Router(
-    tags=["Finances"],
-    auth=[PermissionsChecker()]
-    )
-
-
-
-#-------------------Infos deposit----------------------#
-
-@finances_router.get(
-        "/{microtik_slug}/list-deposit", 
-        auth=PermissionsChecker(permissions=[PermissionsEnum.DEPOSIT_READ], owner=True),
-        summary="La liste des depots effectuer par les clients pour achat des tickets",
-        response=list[InfoDepositOut]
-        )
-def list_info_depost(request,microtik_slug:str) -> list[InfoDepositOut]:
-    # user = request.user
-    return info_deposit_list(
-        microtik=request.microtik
-        )
-
-
-@finances_router.get(
-        "/{microtik_slug}/retrieve/{deposit_slug}",
-        auth=PermissionsChecker(permissions=[PermissionsEnum.DEPOSIT_READ], owner=True),
-        summary="Le detail d'un depot effectuer par un client",
-        response=InfoDepositRetrieve)
-def retrieve_info_deposit(request,microtik_slug:str,deposit_slug:str) -> InfoDepositRetrieve:
-    return info_deposit_retrive(
-        microtik=request.microtik,
-        deposit_slug=deposit_slug,
-    )
-
-
-#--------------- Windrawal ----------------
 
 @finances_router.post(
-        "/windraw/init/{microtik_slug}",
-        auth=PermissionsChecker(permissions=[PermissionsEnum.FINANCE_REQUEST_WITHDRAW],owner=True),
-        summary="Initier un retrait de son argent",
-        response=ResponseWindrawSchemas)
-def windraw_init(request,microtik_slug:str, data:WindrawSchemas) -> ResponseWindrawSchemas:
-    return windraw_service(
-        microtik=request.microtik,
-        user = request.user,
-        data = data.model_dump()
-    )
-
-
-@finances_router.get(
-    "/windraw/histoique/{microtik_slug}",
-    response=list[WindrawBaseSchema],
-    auth=PermissionsChecker(permissions=[PermissionsEnum.FINANCE_READ_ALL_WITHDRAW], owner=True),
-    summary="Voir l'historique de ses retraits par microtik."
-    )
-def windraw_historique(request, microtik_slug:str, status:str | None = None,reference:str| None = None) -> WindrawBaseSchema:
-    return historique_windraw_service(
-        microtik = request.microtik,
-        status=status,
-        reference=reference
-    )
-
-
-@finances_router.get(
-    "/windraw/{microtik_slug}/retrieve/{windraw_slug}",
-    response=WindrawOutSchema,
-    summary="Le detail d'un retrait",
-    auth=PermissionsChecker(permissions=[PermissionsEnum.FINANCE_READ_WITHDRAW], owner=True),
+    "/network/{network_slug}/withdrawals",
+    response={200: WithdrawalOut, 201: WithdrawalOut},
+    auth=PermissionsChecker(permissions=[PermissionsEnum.FINANCE_REQUEST_WITHDRAW], owner=True),
+    summary="Effectuer un retrait",
+    description=(
+        "Débite le montant du portefeuille du réseau, prélève la commission et envoie "
+        "le montant net au numéro du gérant. Si le fournisseur refuse le paiement, le "
+        "retrait passe en `failed` et le montant est restitué.\n\n"
+        "**Idempotence :** l'en-tête `Idempotency-Key` (UUID généré par le client, une valeur par "
+        "demande) est obligatoire. Rejouer la même requête renvoie le retrait existant (200) "
+        "sans nouveau débit ; réutiliser la clé pour un autre montant renvoie 409.\n\n"
+        "**Mot de passe :** 3 échecs bloquent les retraits pendant 15 minutes."
+    ),
 )
-def retrieve_windraw(request,microtik_slug:str,windraw_slug:str):
-    return windraw_retrieve_service(
-        microtik=request.microtik,
-        slug = windraw_slug
+def withdrawal_request(
+    request,
+    network_slug: str,
+    data: WithdrawalIn,
+    idempotency_key: str = Header(None, alias="Idempotency-Key"),
+):
+    withdrawal, created = request_withdrawal(
+        network=request.network,
+        user=request.user,
+        data=data.model_dump(),
+        idempotency_key=idempotency_key,
     )
+    return (201 if created else 200), withdrawal
 
 
-@finances_router.patch(
-        "/windraw/{microtik_slug}/cancel/{windraw_slug}",
-        response=ResponseWindrawSchemas,
-        summary="Annuler une demande de retrait",
-    auth=PermissionsChecker(permissions=[PermissionsEnum.FINANCE_CANCEL_WITHDRAW], owner=True),
-        )
-def windraw_cancel(request,microtik_slug:str, windraw_slug:str):
-    return 
+@finances_router.get(
+    "/network/{network_slug}/withdrawals",
+    response=WithdrawalListOut,
+    auth=PermissionsChecker(permissions=[PermissionsEnum.FINANCE_READ_WITHDRAW], owner=True),
+    summary="Liste des retraits du réseau",
+)
+def withdrawal_list(
+    request,
+    network_slug: str,
+    status: str | None = Query(None, description="processing | completed | failed"),
+    page_num: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+):
+    return list_network_withdrawals(request.network, status, page_num, page_size)

@@ -19,6 +19,8 @@ from app.users.schemas import (
     ForgotPassWord,
     ResponseMessage,
     NewPassWord,
+    RegisterSchema,
+    UserAdminUpdate,
     )
 
 from app.users.services import (
@@ -27,6 +29,7 @@ from app.users.services import (
     user_activation_service,
     set_new_password,
     forgot_password_service,
+    register_owner_service,
     )
 
 from django.contrib.auth.hashers import check_password
@@ -103,6 +106,20 @@ def create_user(request,user:UserInSchema) -> UserOutSchema:
 
 
 @user_router.post(
+        '/register/',
+        response={201: UserOutSchema},
+        summary="Créer un compte (propriétaire de réseau)",
+        description=(
+            "Inscription publique. Le type de compte est toujours « propriétaire de réseau » ; "
+            "le compte est inactif jusqu'à l'activation via le lien reçu par mail "
+            "(POST /users/profile/activate/)."
+        ),
+        )
+def register(request, data: RegisterSchema):
+    return 201, register_owner_service(data=data.model_dump())
+
+
+@user_router.post(
         '/profile/activate/', 
         response=ResponseMessage
         )
@@ -137,7 +154,7 @@ def new_password(request,token:str,data:NewPassWord) -> ResponseMessage:
         response=UserOutSchema, 
         auth=PermissionsChecker(permissions=[PermissionsEnum.USER_UPDATE])
         )
-def update_user(request,slug,data:UserUpdate)-> UserOutSchema:
+def update_user(request,slug,data:UserAdminUpdate)-> UserOutSchema:
     user = User.objects.filter(slug=slug).first()
     return update_user_service(
                 user=user,

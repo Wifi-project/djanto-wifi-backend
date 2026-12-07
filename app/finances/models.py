@@ -1,37 +1,73 @@
+import secrets
+
 from django.db import models
+from django.utils import timezone
+
 from app.commone.models import Base
 from app.gdms.models import Network
+from app.transactions.models import Transaction
 from app.users.models import User
-import secrets
-from datetime import datetime
-
-class GainSysteme(Base):
-    microtik = models.ForeignKey(Network, related_name="gain_network", on_delete=models.PROTECT)
-    amount = models.DecimalField(max_digits=10, decimal_places=2)
 
 
-class Status(models.TextChoices):
-    PENDING = "pending", "en attente"
-    FAILLED = "failled", "echouer"
-    SUCCESS = "success", "success"
-    CANCELLED = "cancelled", "annuler"
-    IN_CHECKING = "en cours de verification"
+class WithdrawalStatus(models.TextChoices):
+    PROCESSING = "processing", "Paiement en cours"
+    COMPLETED = "completed", "Payé"
+    FAILED = "failed", "Échoué (montant restitué)"
 
 
-def slug_genenration():
-    now = datetime.now()
-    date_string = now.strftime("%d-%m-%y")
-    slug = secrets.token_hex(4).upper()
+def generate_reference():
+    return f"R-{timezone.now():%d%m%y}-{secrets.token_hex(4).upper()}"
 
-    return f"R-{date_string}-{slug}"
 
-class Windraw(Base):
-    reference = models.CharField(max_length=50,null=False, editable=False, unique=True, default=slug_genenration)
-    network = models.ForeignKey(Network, related_name="windraw_network", on_delete=models.PROTECT)
-    amount = models.DecimalField(max_digits=10, decimal_places=2)
-    phone_number = models.CharField(max_length=10)
-    user = models.ForeignKey(User, related_name="user_windraw", on_delete=models.PROTECT)
-    status = models.CharField(max_length=20,default=Status.PENDING)
+class Withdrawal(Base):
+    """
+    Retrait d'un gérant : `amount` est débité du portefeuille, la commission de la
+    plateforme est prélevée dessus et `net_amount` est envoyé au gérant.
+    """
+
+    reference = models.CharField(max_length=50, unique=True, editable=False, default=generate_reference)
+    network = models.ForeignKey(Network, related_name="withdrawals", on_delete=models.PROTECT)
+    user = models.ForeignKey(User, related_name="withdrawals", on_delete=models.PROTECT)
+    transaction = models.OneToOneField(
+        Transaction, related_name="withdrawal", on_delete=models.PROTECT, null=True, blank=True
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2, help_text="Montant débité du portefeuille")
+    commission_rate = models.DecimalField(max_digits=5, decimal_places=2, help_text="Taux appliqué (figé)")
+    commission_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    net_amount = models.DecimalField(max_digits=12, decimal_places=2, help_text="Montant envoyé au gérant")
+    phone_number = models.CharField(max_length=20)
+    provider = models.CharField(max_length=50)
+    status = models.CharField(max_length=20, choices=WithdrawalStatus, default=WithdrawalStatus.PROCESSING)
+    idempotency_key = models.CharField(max_length=100)
+    payout_id = models.CharField(max_length=250, null=True, blank=True, unique=True)
+    failure_reason = models.CharField(max_length=500, null=True, blank=True)
+    requested_at = models.DateTimeField(default=timezone.now)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-requested_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["user", "idempotency_key"], name="uniq_withdrawal_user_idempotency_key"),
+        ]
 
     def __str__(self):
         return self.reference
+
+
+class WithdrawalPasswordAttempt(models.Model):
+    """Échec de mot de passe lors d'une demande de retrait (limitation des essais)."""
+
+    user = models.ForeignKey(User, related_name="withdrawal_password_attempts", on_delete=models.CASCADE)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+
+class GainSysteme(Base):
+    """Commission encaissée par la plateforme sur un retrait payé."""
+
+    network = models.ForeignKey(Network, related_name="system_gains", on_delete=models.PROTECT)
+    withdrawal = models.OneToOneField(Withdrawal, related_name="gain", on_delete=models.PROTECT)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    earned_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-earned_at"]

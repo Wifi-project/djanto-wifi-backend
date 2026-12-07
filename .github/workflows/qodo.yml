@@ -1,0 +1,34 @@
+# Revue de code IA par Qodo (PR-Agent) sur chaque Pull Request.
+# Automatique : /describe (description), /review (revue), /improve (suggestions).
+# En commentaire de PR vous pouvez aussi taper : /review, /improve, /ask "question", /update_changelog
+#
+# Secret requis : OPENAI_KEY  (ou ANTHROPIC_KEY, voir .pr_agent.toml pour changer de modèle)
+name: Qodo PR-Agent
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+  pull-requests: write
+  contents: read
+
+jobs:
+  pr-agent:
+    if: >
+      github.event.sender.type != 'Bot' &&
+      (github.event_name == 'pull_request' ||
+       (github.event.issue.pull_request && startsWith(github.event.comment.body, '/')))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: qodo-ai/pr-agent@main
+        env:
+          OPENAI_KEY: ${{ secrets.OPENAI_KEY }}
+          ANTHROPIC.KEY: ${{ secrets.ANTHROPIC_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          github_action_config.auto_describe: "true"
+          github_action_config.auto_review: "true"
+          github_action_config.auto_improve: "true"

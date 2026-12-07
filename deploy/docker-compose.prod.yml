@@ -1,0 +1,88 @@
+# Compose de PRODUCTION (VPS). Utilise l'image publiée sur Docker Hub : aucun build, aucun montage du code.
+# Sur le VPS, dans $APP_DIR (ex. /opt/djantowifi) :
+#   .env                       variables de prod (voir exemple.env) — jamais commité
+#   keys/jwt-signing.pem       clé privée JWT (chmod 600)
+#   keys/jwt-signing.pub       clé publique JWT
+# IMAGE et IMAGE_TAG sont fournis par deploy.sh.
+name: djantowifi
+
+x-app: &app
+  image: ${IMAGE:?IMAGE manquant}:${IMAGE_TAG:-latest}
+  env_file: .env
+  restart: unless-stopped
+  volumes:
+    - ./keys/jwt-signing.pem:/app/jwt-signing.pem:ro
+    - ./keys/jwt-signing.pub:/app/jwt-signing.pub:ro
+  networks: [djanto_network]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+services:
+  db:
+    image: postgres:16-alpine
+    env_file: .env
+    restart: unless-stopped
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-djanto}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [djanto_network]
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    env_file: .env
+    restart: unless-stopped
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks: [djanto_network]
+
+  web:
+    <<: *app
+    # entrypoint.sh de l'image : migrations, permissions, collectstatic, puis la commande ci-dessous
+    command: ["uvicorn", "config.asgi:application", "--host", "0.0.0.0", "--port", "8000",
+              "--workers", "3", "--proxy-headers", "--forwarded-allow-ips", "*"]
+    ports:
+      # exposé uniquement en local : mettez nginx/caddy (HTTPS) devant
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health/', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+  celery_worker:
+    <<: *app
+    entrypoint: ["celery", "-A", "config"]
+    command: ["worker", "--loglevel=info"]
+    depends_on:
+      web: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  celery_beat:
+    <<: *app
+    entrypoint: ["celery", "-A", "config"]
+    command: ["beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
+    depends_on:
+      web: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+networks:
+  djanto_network:
+
+volumes:
+  postgres-data:
+  rabbitmq-data:

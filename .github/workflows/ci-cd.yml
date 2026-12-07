@@ -1,0 +1,367 @@
+# =============================================================================
+# DjantoWifi — CI/CD
+#   PR vers main      : qualité + sécurité + dépendances + tests + build (sans push)
+#   push sur main     : tout ça, puis build → scan image → push Docker Hub → déploiement VPS
+#   workflow_dispatch : relance manuelle (avec option de déployer)
+#
+# Secrets GitHub requis (Settings > Secrets and variables > Actions) :
+#   DOCKERHUB_USERNAME, DOCKERHUB_TOKEN      (token d'accès Docker Hub, pas le mot de passe)
+#   VPS_HOST, VPS_USER, VPS_SSH_KEY, VPS_PORT (VPS_PORT optionnel, 22 par défaut)
+#   VPS_SSH_FINGERPRINT                       (optionnel mais recommandé : ssh-keygen -lf <(ssh-keyscan host))
+# Variables (onglet Variables) :
+#   DOCKERHUB_REPO   ex. "monuser/djantowifi"
+#   VPS_APP_DIR      ex. "/opt/djantowifi"   (défaut)
+# =============================================================================
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Déployer sur le VPS après le build"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.11"          # identique à l'image Docker
+  IMAGE: ${{ vars.DOCKERHUB_REPO }}
+  TRIVY_IMAGE: aquasec/trivy:0.58.2
+  GITLEAKS_VERSION: 8.21.2
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Pre-commit (ruff lint + format, bandit, gitleaks, hadolint, hygiène fichiers)
+  # ---------------------------------------------------------------------------
+  pre-commit:
+    name: Pre-commit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+      - run: pip install pre-commit
+      - run: pre-commit run --all-files --show-diff-on-failure
+
+  # ---------------------------------------------------------------------------
+  # 2. Qualité du code
+  # ---------------------------------------------------------------------------
+  quality:
+    name: Qualité (ruff, Django checks, migrations)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Installer les dépendances
+        run: |
+          iconv -f UTF-16 -t UTF-8 requirements.txt > /tmp/requirements.txt   # requirements.txt est en UTF-16
+          pip install -r /tmp/requirements.txt ruff
+      - name: Ruff (lint)
+        run: ruff check --output-format=github .
+      - name: Ruff (format)
+        run: ruff format --check .
+      - name: Django system check
+        run: python manage.py check --fail-level WARNING
+      - name: Migrations manquantes
+        run: python manage.py makemigrations --check --dry-run
+      - name: Django deploy check (informatif)
+        continue-on-error: true
+        env:
+          DEBUG: "False"
+          SECRET_KEY: ci-only-${{ github.run_id }}-not-a-real-key-0123456789abcdefghij
+        run: python manage.py check --deploy
+
+  # ---------------------------------------------------------------------------
+  # 3. Tests
+  # ---------------------------------------------------------------------------
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: |
+          iconv -f UTF-16 -t UTF-8 requirements.txt > /tmp/requirements.txt
+          pip install -r /tmp/requirements.txt coverage
+      - name: Tests + couverture
+        # app/ n'a pas de __init__.py : il faut lister les modules de tests (voir CLAUDE.md)
+        run: |
+          coverage run --source=app manage.py test --noinput \
+            app.gdms.tests app.gdms.tests_invitations \
+            app.transactions.tests app.permissions.tests app.finances.tests \
+            app.dashboard.tests app.dashboard.tests_health_failures app.users.tests
+          coverage report --skip-empty
+          coverage xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: coverage.xml
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
+  # 4. Sécurité du code (SAST) + secrets
+  # ---------------------------------------------------------------------------
+  bandit:
+    name: SAST · Bandit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install "bandit[toml]"
+      - run: bandit -c pyproject.toml -r app config core -x '*/migrations/*,*/tests*.py' -ll -ii
+
+  semgrep:
+    name: SAST · Semgrep
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep:latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: >
+          semgrep scan --error --metrics=off
+          --config p/python --config p/django --config p/secrets
+          --config p/owasp-top-ten --config p/dockerfile
+          --exclude .venv --exclude '**/migrations/**' --exclude '**/tests*.py'
+
+  horusec:
+    name: SAST · Horusec
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Horusec
+        # Horusec lance ses analyseurs dans des conteneurs : il faut le socket Docker et le chemin hôte (-P).
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD":/src \
+            horuszup/horusec-cli:v2.8.0 \
+            horusec start -p /src -P "$PWD" \
+              --return-error=true \
+              --ignore-severity="LOW,INFO,UNKNOWN" \
+              --ignore="**/.venv/**,**/migrations/**,**/tests*.py,**/staticfiles/**" \
+              --disable-docker=false \
+              -o text -O /src/horusec-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: horusec-report
+          path: horusec-report.txt
+          if-no-files-found: ignore
+
+  gitleaks:
+    name: Secrets · Gitleaks (historique complet)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Gitleaks
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz gitleaks
+          ./gitleaks detect --source . --redact --verbose
+
+  # ---------------------------------------------------------------------------
+  # 5. Dépendances
+  # ---------------------------------------------------------------------------
+  dependencies:
+    name: Dépendances (pip-audit, Trivy fs, conflits)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Installer
+        run: |
+          iconv -f UTF-16 -t UTF-8 requirements.txt > /tmp/requirements.txt
+          pip install -r /tmp/requirements.txt pip-audit
+      - name: Conflits de versions
+        run: pip check
+      - name: pip-audit (CVE PyPI / OSV)
+        # audite l'environnement réellement installé (les plages ">=,<" sont résolues)
+        run: pip-audit --desc --skip-editable
+      - name: Trivy (dépendances + secrets + mauvaise config Dockerfile/compose)
+        run: |
+          docker run --rm -v "$PWD":/src ${TRIVY_IMAGE} fs /src \
+            --scanners vuln,secret,misconfig \
+            --severity HIGH,CRITICAL --ignore-unfixed \
+            --skip-dirs /src/.venv --exit-code 1
+
+  dependency-review:
+    name: Revue des dépendances (PR)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    continue-on-error: true   # nécessite un dépôt public ou GitHub Advanced Security
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
+
+  # ---------------------------------------------------------------------------
+  # 6. Build → scan de l'image → push Docker Hub
+  # ---------------------------------------------------------------------------
+  build:
+    name: Build & push Docker Hub
+    needs: [pre-commit, quality, tests, bandit, semgrep, horusec, gitleaks, dependencies]
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: vars
+        run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Hadolint (Dockerfile)
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: warning
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login Docker Hub
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE || 'djantowifi' }}
+          tags: |
+            type=raw,value=${{ steps.vars.outputs.tag }}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build (chargé localement pour le scan)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy (scan de l'image)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ${TRIVY_IMAGE} image \
+            --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+            "${{ env.IMAGE || 'djantowifi' }}:${{ steps.vars.outputs.tag }}"
+
+      - name: Smoke test du conteneur
+        run: |
+          docker run -d --name smoke -p 8000:8000 \
+            -e DEBUG=False -e SECRET_KEY=smoke-test-only-0123456789abcdefghijklmnop \
+            "${{ env.IMAGE || 'djantowifi' }}:${{ steps.vars.outputs.tag }}" \
+            uvicorn config.asgi:application --host 0.0.0.0 --port 8000
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health/; then echo; exit 0; fi
+            sleep 2
+          done
+          docker logs smoke; exit 1
+
+      - name: Push Docker Hub
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          provenance: true
+          sbom: true
+
+  # ---------------------------------------------------------------------------
+  # 7. Déploiement sur le VPS
+  # ---------------------------------------------------------------------------
+  deploy:
+    name: Déploiement VPS
+    needs: build
+    if: >
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.deploy)
+    runs-on: ubuntu-latest
+    environment:
+      name: production   # ajoutez des "required reviewers" sur cet environnement pour une validation manuelle
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      APP_DIR: ${{ vars.VPS_APP_DIR || '/opt/djantowifi' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Copier les fichiers de déploiement
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          fingerprint: ${{ secrets.VPS_SSH_FINGERPRINT }}
+          source: "deploy/docker-compose.prod.yml,deploy/deploy.sh"
+          target: ${{ env.APP_DIR }}
+          strip_components: 1
+
+      - name: Déployer
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          IMAGE: ${{ env.IMAGE }}
+          IMAGE_TAG: ${{ needs.build.outputs.tag }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          APP_DIR: ${{ env.APP_DIR }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          fingerprint: ${{ secrets.VPS_SSH_FINGERPRINT }}
+          envs: IMAGE,IMAGE_TAG,DOCKERHUB_USERNAME,DOCKERHUB_TOKEN,APP_DIR
+          command_timeout: 15m
+          script: |
+            set -e
+            cd "$APP_DIR"
+            chmod +x deploy.sh
+            echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+            IMAGE="$IMAGE" IMAGE_TAG="$IMAGE_TAG" ./deploy.sh
+            docker logout

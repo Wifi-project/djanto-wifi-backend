@@ -1,18 +1,19 @@
+from decimal import Decimal, ROUND_HALF_UP
 
-def calcul_deduction(montant, pourcentage):
+
+def calcul_deduction(montant, pourcentage) -> tuple[Decimal, Decimal]:
     """
-    Calcule la déduction d'un pourcentage donné sur un montant.
-    
-    Args:
-        montant (float): Le montant initial
-        pourcentage (float): Le pourcentage à déduire (ex: 10 pour 10%)
-    
+    Calcule la commission prélevée sur un montant.
+
+    Le GNF n'a pas de subdivision : la commission est arrondie au franc près.
+
     Returns:
         tuple: (montant_apres_deduction, montant_preleve)
     """
-    montant_preleve = montant * (pourcentage / 100)
-    montant_apres_deduction = montant - montant_preleve
-    
-    return montant_apres_deduction, montant_preleve
+    montant = Decimal(str(montant))
+    pourcentage = Decimal(str(pourcentage))
 
+    montant_preleve = (montant * pourcentage / Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    montant_preleve = min(max(montant_preleve, Decimal("0")), montant)
 
+    return montant - montant_preleve, montant_preleve

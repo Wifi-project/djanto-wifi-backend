@@ -3,7 +3,7 @@ from decimal import Decimal
 import hmac
 import hashlib
 from ninja.errors import HttpError
-from app.utils.get_api import post_data
+from app.utils.get_api import get_data, post_data
 from app.api_extern.auth_manager import auth
 from app.api_extern.baseService import BaseService
 from django.core.mail import send_mail
@@ -32,16 +32,16 @@ class DjomyClient(BaseService):
     def __init__(self):
         self.api_key = os.getenv('DJOMY-API-KEY',"djomy-client-1756569269779-996a")
         self.secret_key = os.getenv('DJOMY-SECRET-KEY',"s3cr3t-UX7dltPbKjR6JWVuWak84jGzfhe6bOSD")
-        self.base_url = os.getenv("BASE_URL","https://sandbox-api.djomy.africa/v1")
+        self.base_url = os.getenv("BASE_URL",)
         self.code = "djomy"
         self.return_url = "https://www.test.com"
 
     
     def urls(self,url:str) -> str:
         url_data = {
-            "auth":f"{self.base_url}/auth",
-            "cashin":f"{self.base_url}/payments",
-            "cashout":f"{self.base_url}/payout-orders"
+            "auth":f"{self.base_url}auth",
+            "cashin":f"{self.base_url}payments",
+            "cashout":f"{self.base_url}payout-orders"
         }
         return url_data.get(url)
 
@@ -111,11 +111,15 @@ class DjomyClient(BaseService):
             'X-API-KEY': signature
         }
 
+        print(payload)
+
         response = await post_data(url=url,payload=payload,headers=headers)
 
         if response.get('status'):
-            messsage = response.get('message')
-            data = messsage.get('data')
+            message = response.get('message')
+            print("🚨🚨🚨🚨🚨🚨")
+            print(message)
+            data = message.get('data')
             if data:
                 return data
             
@@ -151,7 +155,7 @@ class DjomyClient(BaseService):
 
         items = {
             "message": message,
-            "amount": amount,
+            "amount": int(amount),
             "beneficiary":{
                 "name": beneficiary_name
             },
@@ -171,7 +175,40 @@ class DjomyClient(BaseService):
             'items': [items]
         }
 
-        return self.send_request(url=url,payload=payload)
+        return await self.send_request(url=url,payload=payload)
+
+
+    async def payout_status(self, payout_id: str) -> str | None:
+        """
+        Statut d'un ordre de paiement (SUCCESS, FAILED, PENDING...), ou None si inconnu.
+
+        ⚠️ Endpoint NON VÉRIFIÉ : la documentation Djomy n'est pas publique. On suppose
+        GET {base_url}/payout-orders/{id} avec la même authentification que les POST.
+        Surcharger le chemin avec DJOMY_PAYOUT_STATUS_PATH (ex. "/payout-orders/{id}").
+        """
+        path = os.getenv("DJOMY_PAYOUT_STATUS_PATH", "/payout-orders/{id}").format(id=payout_id)
+        token = await self.get_token()
+        if not token:
+            return None
+
+        headers = {
+            'Content-Type': 'application/json',
+            'Authorization': f"Bearer {token}",
+            'X-API-KEY': await self.signature(),
+        }
+        response = await get_data(url=f"{self.base_url}{path}", headers=headers)
+        if response.get("status") != "success":
+            return None
+
+        body = response.get("message") or {}
+        data = body.get("data", body) if isinstance(body, dict) else {}
+        if isinstance(data, dict):
+            status = data.get("status")
+            items = data.get("items") or []
+            if not status and items and isinstance(items[0], dict):
+                status = items[0].get("status")
+            return str(status).upper() if status else None
+        return None
 
 
     async def webhook_signature_check(self,received_signature:str,):

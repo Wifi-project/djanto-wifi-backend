@@ -12,7 +12,7 @@ from app.subscriptions.models import (
 from asgiref.sync import sync_to_async, async_to_sync
 from decimal import Decimal
 # from app.subscriptions.tasks import subscription_webhook_task
-from app.transactions.models import Transaction,TransactionStatus,TransactionType
+from app.transactions.models import Transaction,TransactionStatus,TransactionType,PaymentMethod
 from app.subscriptions.models import ConfigurationPrice
 from app.gdms.models import Network
 from django.utils import timezone
@@ -56,13 +56,7 @@ def _naturalize_days(days: int = 0, months: int = 0) -> int:
     return days + (months * 30)
 
 
-def create_categorie_abonnement(data: dict) -> SubscriptionCategorie:
-    days = data.get("days", 0)
-    months = data.get("months", 0)
-    name = data.get("name", "").strip()
-    discount = data.get("discount", 0.0)
-
-    total_days = _naturalize_days(days=days, months=months)
+def _calcul_price(total_days:int,discount:int):
 
     if total_days <= 0:
         raise HttpError(
@@ -88,7 +82,19 @@ def create_categorie_abonnement(data: dict) -> SubscriptionCategorie:
 
     price = price_base_decimal * (Decimal('1') - discount_decimal / Decimal('100'))
     
-    price = price.quantize(Decimal('0.01')) * total_days
+    return price.quantize(Decimal('0.01')) * total_days
+
+
+
+def create_categorie_abonnement(data: dict) -> SubscriptionCategorie:
+    days = data.get("days", 0)
+    months = data.get("months", 0)
+    name = data.get("name", "").strip()
+    discount = data.get("discount", 0.0)
+
+    total_days = _naturalize_days(days=days, months=months)
+    
+    price = _calcul_price(total_days=total_days, discount=discount)
 
     return SubscriptionCategorie.objects.create(
         name=name,
@@ -100,27 +106,61 @@ def create_categorie_abonnement(data: dict) -> SubscriptionCategorie:
 
 
 
-def update_categorie_abonnement(slug,data:dict) -> SubscriptionCategorie:
-    days = data.pop("days",0)
-    months = data.pop("months",0)
-    total_days = _naturalize_days(days=days,months=months)
-
-    data["days"] = total_days if total_days > 0 else ...
-
+def update_categorie_abonnement(slug: str, data: dict) -> SubscriptionCategorie:
     instance = SubscriptionCategorie.objects.filter(slug=slug).first()
-    
     if not instance:
         raise HttpError(
             status_code=404,
-            message="Aucune suscription existant avec ce slug"
+            message="Aucune subscription existante avec ce slug."
         )
-    
-    for key,value in data.items():
-        setattr(instance, key,value)
+
+    days = data.pop("days", None)
+    months = data.pop("months", None)
+    discount = data.pop("discount", None)
+    name = data.pop("name", None)
+
+    if days is None and months is None and discount is None and name is None:
+        raise HttpError(
+            status_code=400,
+            message="Il faut au moins un champ à modifier (days, months, discount, name)."
+        )
+
+    if name is not None and not name.strip():
+        raise HttpError(status_code=400, message="Le nom ne peut pas être vide.")
+    if discount is not None and not (0 <= discount <= 100):
+        raise HttpError(status_code=400, message="La remise doit être entre 0 et 100.")
+
+    update_data = {}
+
+    total_days = None
+    if days is not None or months is not None:
+        total_days = _naturalize_days(days=days or 0, months=months or 0)
+        if total_days <= 0:
+            raise HttpError(
+                status_code=400,
+                message="La durée totale doit être supérieure à 0."
+            )
+        update_data["days"] = total_days
+
+    if name is not None:
+        update_data["name"] = name
+
+    if discount is not None:
+        update_data["discount"] = discount
+
+    if total_days is not None or discount is not None:
+        effective_days = total_days if total_days is not None else instance.days
+        effective_discount = discount if discount is not None else instance.discount
+        update_data["price"] = _calcul_price(
+            total_days=effective_days,
+            discount=effective_discount,
+        )
+
+    for key, value in update_data.items():
+        setattr(instance, key, value)
     instance.save()
 
     return instance
-
 
 #------------- La suscription aux abonement --------------- #
 
@@ -190,6 +230,8 @@ async def subscrition_abonnement_service(data: dict, network: Network):
 
 
 async def init_configuration(data:dict, network_data:dict,user):
+    # from app.clients.schemas import PaymentMethod
+
     price = await  ConfigurationPrice.objects.afirst()
     if not price:
         raise HttpError(
@@ -198,16 +240,25 @@ async def init_configuration(data:dict, network_data:dict,user):
         )
     
     paymentMethod = data.get('paymentMethod')
+    p = paymentMethod.value if not isinstance(paymentMethod, str) else paymentMethod,
     phone = data.get('phone_number')
 
-    if not paymentMethod and not phone:
+    payement_db = PaymentMethod.objects.afilter(code = p ).afirst()
+
+    if not payement_db:
         raise HttpError(
             status_code=HTTPStatus.BAD_REQUEST,
-            message="le moyen de paiement choisie nexiste pas."
+            message="Veuillez saisir un moyen de paiement valide."
+        )
+
+    if not phone:
+        raise HttpError(
+            status_code=HTTPStatus.BAD_REQUEST,
+            message="Veillez choisir un moyen de paiement valide et rassuerer vous de bien saisir le numero"
         )
 
     network_name = network_data.get("name")
-    network_description = network_data.get("descripiton")
+    network_description = network_data.get("description")
 
     
     transaction = await Transaction.objects.acreate( 
@@ -215,7 +266,7 @@ async def init_configuration(data:dict, network_data:dict,user):
         amount = price.price,
         network_name = network_name,
         network_description = network_description,
-        payment_method = paymentMethod,
+        payment_method = payement_db,
         status=TransactionStatus.PENDING,
         type = TransactionType.CONFIGURATION,
         user = user

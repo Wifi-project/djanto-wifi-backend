@@ -121,6 +121,14 @@ class UserUpdate(Schema):
     # user_type: str | None = None
 
 
+class UserAdminUpdate(Schema):
+    first_name: str | None = None
+    last_name: str | None = None
+    address: str | None = None
+    phone_number: str | None = None
+    # user_type: str | None = None
+
+
 class UserPasswordUpdateMe(Schema):
     password:str
     new_password:str
@@ -172,3 +180,14 @@ class CreateOwnerSchemas(Schema):
 
 class AddOwnerSchemas(Schema):
     email:str
+
+
+class RegisterSchema(Schema):
+    """Inscription libre : pas de user_type, le compte est créé en propriétaire de réseau."""
+    first_name: str = Field(..., min_length=1, max_length=50)
+    last_name: str = Field(..., min_length=1, max_length=50)
+    email: EmailStr
+    phone_number: str = Field(..., min_length=1, max_length=10)
+    password: str = Field(..., min_length=5)
+    password_confirm: str | None = None
+    address: str | None = Field(None, max_length=50)

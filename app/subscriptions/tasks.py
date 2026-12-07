@@ -6,7 +6,7 @@ from datetime import timedelta
 from app.commone.tasks import sender_email
 from app.gdms.api_gdms import gdms_service
 from asgiref.sync import async_to_sync
-from api_extern.nimba_sms import send_sms
+from app.api_extern.nimba_sms import send_sms
 from config import settings
 
 
@@ -34,7 +34,9 @@ def alerte_and_suspend_abonnement_task(self):
     success_count = 0
     errors_count = 0
 
-    for expired in clients_expired:
+    list_clients_expired = list(clients_expired)
+
+    for expired in list_clients_expired:
         owners = [{
             'full_name': f'{owner.first_name} {owner.last_name}',
             'number': owner.phone_number
@@ -50,13 +52,13 @@ def alerte_and_suspend_abonnement_task(self):
                     async_to_sync(send_sms.send)(
                         number=str(num),
                         message=(
-                            f"Bonjour {owner.get("full_name")}, il vous reste {days_remaining} jours d'abonnement pour le réseau {nom_reseau}. "
-                            f"Pensez à vous réabonner pour continuer à profiter de nos services. - L'équipe Djantowifi"
+                            f"Bonjour {owner.get('full_name')}, il vous reste {days_remaining} jours d'abonnement pour le réseau {nom_reseau}. "
+                            f"Pensez à vous réabonner pour continuer à profiter de nos services\n. - L'équipe Djantowifi"
                         )
                     )
 
         try:
-            if days_remaining == 0:
+            if days_remaining <= 0:
                 async_to_sync(gdms_service.block_unblock_ssid)(
                     network_id=expired.network_id,
                     ssid_id=expired.site_id,
@@ -69,11 +71,11 @@ def alerte_and_suspend_abonnement_task(self):
                 
                 message_blocage = (
                     f"Bonjour votre abonnement pour le réseau {nom_reseau} a expiré. "
-                    f"Le réseau a été suspendu. Réabonnez-vous pour rétablir l'accès. - L'équipe Djantowifi"
+                    f"Le réseau a été suspendu. Réabonnez-vous pour rétablir l'accès\n. - L'équipe Djantowifi"
                 )
                 
                 for owner in owners:
-                    num = owner.get("number")
+                    num = owner.get("phone_number","")
                     if num:
                         async_to_sync(send_sms.send)(
                             number=str(num),

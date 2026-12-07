@@ -78,6 +78,47 @@ class HasValidSubscription(BasePermission):
         return True
 
 
+def get_network_owner(user, network):
+    """Ligne NetworkOwner (avec ses groupes) de l'utilisateur sur ce réseau, ou None."""
+    NetworkOwner = apps.get_model("gdms", "NetworkOwner")
+    if network is None:
+        return None
+    return (
+        NetworkOwner.objects
+        .filter(network=network, user=user)
+        .prefetch_related("group_permissions")
+        .first()
+    )
+
+
+def get_user_permission_codes(user, network=None, owner_network=None) -> set:
+    """
+    Codes de permission effectifs : groupes globaux de l'utilisateur + groupes
+    rattachés à son NetworkOwner sur `network`. C'est exactement ce que vérifie
+    UserPermission (hors superuser, qui a tout).
+    """
+    Permissions = apps.get_model("permissions", "Permissions")
+
+    codes = set(
+        user.custom_permission_groups.values_list("permissions__code", flat=True)
+    )
+    codes.discard(None)  # groupe sans permission
+
+    if network is not None:
+        if owner_network is None:
+            owner_network = get_network_owner(user, network)
+        if owner_network:
+            groups = owner_network.group_permissions.all()
+            if groups:
+                codes |= set(
+                    Permissions.objects
+                    .filter(permissionsGroup__in=groups)
+                    .values_list("code", flat=True)
+                    .distinct()
+                )
+    return codes
+
+
 class UserPermission(BasePermission):
     def __init__(self, permissions: List[str] = None):
         if permissions is None:
@@ -88,9 +129,6 @@ class UserPermission(BasePermission):
         ]
 
     def has_permission(self, request) -> bool:
-        NetworkOwner = apps.get_model("gdms", "NetworkOwner")
-        Permissions = apps.get_model("permissions", "Permissions")
-
         user = request.user
 
         if not self.permissions:
@@ -99,33 +137,7 @@ class UserPermission(BasePermission):
         if getattr(user, "is_superuser", False):
             return True
 
-        global_permissions = set(
-            user.custom_permission_groups.values_list("permissions__code", flat=True)
-        )
-
-        network = getattr(request, "network", None)
-        network_permissions = set()
-
-        if network:
-            owner_network = (
-                NetworkOwner.objects
-                .filter(network=network, user=user)
-                .select_related("network")
-                .prefetch_related("group_permissions")
-                .first()
-            )
-
-            if owner_network:
-                groups = owner_network.group_permissions.all()
-                if groups:
-                    network_permissions = set(
-                        Permissions.objects
-                        .filter(permissionsGroup__in=groups)
-                        .values_list("code", flat=True)
-                        .distinct()
-                    )
-
-        all_permissions = global_permissions | network_permissions
+        all_permissions = get_user_permission_codes(user, getattr(request, "network", None))
 
         if not all(perm in all_permissions for perm in self.permissions):
             raise HttpError(403, "Permission refusée")

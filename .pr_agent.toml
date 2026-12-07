@@ -1,0 +1,23 @@
+# Configuration Qodo PR-Agent (lue automatiquement depuis la branche par défaut)
+[config]
+response_language = "fr-FR"
+# Par défaut PR-Agent utilise OpenAI (secret OPENAI_KEY).
+# Pour utiliser Claude à la place (secret ANTHROPIC_KEY), décommentez :
+# model = "anthropic/claude-sonnet-5-5"
+# fallback_models = ["anthropic/claude-haiku-5-5"]
+
+[pr_reviewer]
+require_security_review = true
+require_tests_review = true
+require_estimate_effort_to_review = true
+extra_instructions = """
+Projet Django + django-ninja (API de zones WiFi payantes). Vérifier en priorité :
+- aucun appel réseau (GDMS, SMS, Djomy) à l'intérieur d'un transaction.atomic() ;
+- Network.wallet_balance ne se modifie que par des UPDATE atomiques F() (jamais lecture puis écriture) ;
+- chaque endpoint protégé utilise PermissionsChecker avec les bonnes permissions / owner ;
+- transitions de statut (retraits, transactions) par UPDATE conditionnel, idempotence des webhooks ;
+- aucun secret en dur, messages d'erreur en français via HttpError.
+"""
+
+[pr_code_suggestions]
+focus_only_on_problems = true

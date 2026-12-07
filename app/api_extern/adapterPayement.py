@@ -23,5 +23,8 @@ class AdapterPayement:
             provider=provider
         )
 
+    async def payout_status(self, payout_id: str) -> str | None:
+        return await self.client.payout_status(payout_id)
+
 
 adapeter_payement = AdapterPayement()

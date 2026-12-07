@@ -50,7 +50,8 @@ INSTALLED_APPS = [
     'app.clients',
     'app.gdms',
     'app.users',
-    # 'app.finances',
+    'app.finances',
+    'app.dashboard',
     'app.subscriptions',
     'app.permissions',
     'app.transactions',
@@ -117,17 +118,17 @@ DATABASES = {
 #     }
 # }
 
-# DATABASE_URL = os.getenv('DATABASE_URL')
+DATABASE_URL = os.getenv('DATABASE_URL')
 
-# if DATABASE_URL:
-#     DATABASES['default'] = dj_database_url.parse(
-#         DATABASE_URL,
-#         conn_max_age=600,
-#         conn_health_checks=True,
-#     )
-#     DATABASES['default']['OPTIONS'] = {
-#         'connect_timeout': 10,
-#     }
+if DATABASE_URL:
+    DATABASES['default'] = dj_database_url.parse(
+        DATABASE_URL,
+        conn_max_age=600,
+        conn_health_checks=True,
+    )
+    DATABASES['default']['OPTIONS'] = {
+        'connect_timeout': 10,
+    }
 
 # Password validation
 # https://docs.djangoproject.com/en/6.0/ref/settings/#auth-password-validators
@@ -239,3 +240,9 @@ DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', "Djantowifi <dounoh0@g
 EMAIL_TIMEOUT = 10
 
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", EMAIL_HOST_USER)
+
+# --- RETRAITS (app.finances) ---
+WITHDRAWAL_MIN_AMOUNT = int(os.getenv('WITHDRAWAL_MIN_AMOUNT', 10000))
+
+# --- INVITATIONS DE GÉRANTS ---
+NETWORK_INVITATION_TTL_DAYS = int(os.getenv('NETWORK_INVITATION_TTL_DAYS', 7))

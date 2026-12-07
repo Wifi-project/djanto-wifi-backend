@@ -11,7 +11,7 @@ class NimbaSms:
         self.code = "nimbasms"
         self.base_url = os.getenv("BASE_URL_NIMBA","https://api.nimbasms.com/v1/")
         self.sendername = os.getenv("SENDER_NAME","Djantowifi")
-        self.authorization = os.getenv("AUTHORIZATION_NIMBA","UXHMqdkVpOpYV8RJmwzedxnv2pwRjZ_Z5uef4xrP-4XwchPDwC5EYnm_YAJJXKKQ0_e5iUXCyrhqtGnS2I2KziWB7jVPn_VEw5c-H5n_UII") 
+        self.authorization = os.getenv("AUTHORIZATION_NIMBA","NzExYjE4MjllYTQxYTFhYWU1NzM0YWE5ZjM0MmIxOWI6VVhITXFka1ZwT3BZVjhSSm13emVkeG52MnB3UmpaX1o1dWVmNHhyUC00WHdjaFBEd0M1RVlubV9ZQUpKWEtLUTBfZTVpVVhDeXJocXRHblMySTJLemlXQjdqVlBuX1ZFdzVjLUg1bl9VSUk=") 
 
     async def urls(self, value):
         url_data = {
@@ -29,7 +29,7 @@ class NimbaSms:
         }
 
         headers = {
-            "Authorization": f"{self.authorization}",
+            "Authorization": f"Basic {self.authorization}",
             "content-type": "application/json"
         }
 

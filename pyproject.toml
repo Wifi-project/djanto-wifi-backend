@@ -1,0 +1,48 @@
+# Configuration des outils qualité / sécurité (ruff, bandit).
+# Le projet n'est pas packagé : ce fichier ne sert qu'aux outils.
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = [
+    ".venv",
+    "**/migrations/**",
+    "staticfiles",
+    # Scripts de test console à la racine (hors application)
+    "api_test.py",
+    "test.py",
+    "ruij.py",
+    "hmac_generation.py",
+    "migration_1.py",
+    "tast_celery.py",
+]
+
+[tool.ruff.lint]
+select = [
+    "E9", "F",   # erreurs de syntaxe, pyflakes (imports inutilisés, noms non définis...)
+    "B",         # bugbear (bugs probables)
+    "S",         # flake8-bandit (sécurité)
+    "DJ",        # bonnes pratiques Django
+    "UP",        # syntaxe Python moderne
+    "C4",        # compréhensions
+    "SIM",       # simplifications
+    "ASYNC",     # pièges de l'async
+]
+ignore = [
+    "B008",   # Query()/Header()/File() de ninja en argument par défaut : voulu
+    "B904",   # raise HttpError dans except sans "from"
+    "SIM108", # ternaire non imposé
+    "UP007", "UP045",  # Optional[X] accepté
+    "DJ001",  # null=True sur CharField déjà en base
+    "DJ008",  # __str__ non obligatoire
+    "UP042",  # (str, Enum) -> StrEnum : changement de comportement, pas imposé
+    "C408", "SIM102", "SIM117",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests*.py" = ["S101", "S105", "S106", "S311"]
+"**/management/commands/*.py" = ["S106"]
+
+[tool.bandit]
+exclude_dirs = [".venv", "staticfiles"]
+skips = ["B101"]

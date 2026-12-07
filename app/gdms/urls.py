@@ -25,7 +25,6 @@ from app.gdms.services import (
     ssid_check_connexion_service,
 
     create_owner_service,
-    add_owner_service,
     remove_owner_service,
 
     create_profil_service,
@@ -54,11 +53,21 @@ from app.gdms.schemas import (
     ProfilOutSchema,
     ProfilUpdateSchema,
     ProfilInSchema,
+    NetworkUpdateSchemas,  
 
-    ResponseStatus
+    ResponseStatus,
+    InvitationOut,
+    MyNetworkPermissionsOut,
+)
+from app.gdms.invitations import (
+    cancel_invitation,
+    invite_owner,
+    list_network_invitations,
+    my_invitations,
+    respond_invitation,
 )
 
-from app.permissions.checker import PermissionsChecker
+from app.permissions.checker import PermissionsChecker, get_network_owner, get_user_permission_codes
 from app.permissions.enum_permissions import PermissionsEnum
 from app.users.schemas import (
     CreateOwnerSchemas,
@@ -97,7 +106,7 @@ async def create_network(request,data:NetworkInSchemas):
         tags=["Network"],
         auth=PermissionsChecker(permissions=[PermissionsEnum.NETWORK_UPDATE], owner=True, has_subscription=True),
         response=NetworkOutSchemas)
-async def update_network(request,network_slug:str,data:NetworkInSchemas) -> Network:
+async def update_network(request,network_slug:str,data:NetworkUpdateSchemas) -> Network:
     network = request.network
     return await update_network_service(data=data.model_dump(exclude_unset=True), network=network)
 
@@ -390,17 +399,117 @@ def create_owner(request,data:CreateOwnerSchemas,network_slug:str):
         )
 
 
+@gdms.get(
+        "{network_slug}/me/permissions/",
+        tags=["Gestionnaire Network"],
+        response=MyNetworkPermissionsOut,
+        auth=[PermissionsChecker(owner=True)],
+        summary="Mes permissions sur ce réseau (affichage des onglets du front)",
+        description=(
+            "Renvoie les codes de permission effectifs de l'utilisateur connecté sur ce réseau : "
+            "groupes globaux + groupes de son NetworkOwner. Ce sont exactement les codes vérifiés "
+            "par les endpoints. Un superuser reçoit toutes les permissions actives."
+        ),
+        )
+def my_network_permissions(request, network_slug: str):
+    from app.permissions.models import Permissions
+
+    user = request.user
+    network = request.network
+    owner_network = get_network_owner(user, network)
+
+    if user.is_superuser:
+        codes = set(Permissions.objects.filter(is_active=True).values_list("code", flat=True))
+    else:
+        codes = get_user_permission_codes(user, network, owner_network=owner_network)
+
+    return {
+        "network_slug": network.slug,
+        "network_name": network.name,
+        "user_type": user.user_type,
+        "is_superuser": user.is_superuser,
+        "is_network_owner": owner_network is not None,
+        "network_groups": list(owner_network.group_permissions.all()) if owner_network else [],
+        "global_groups": list(user.custom_permission_groups.all()),
+        "permissions": sorted(codes),
+    }
+
+
 @gdms.post(
         "{network_slug}/owner/add/",
         tags=["Gestionnaire Network"],
-        auth=[PermissionsChecker(permissions=[], owner=True)]
+        response={200: InvitationOut, 201: InvitationOut},
+        auth=[PermissionsChecker(permissions=[], owner=True)],
+        summary="Inviter un utilisateur existant à gérer le réseau",
+        description=(
+            "L'utilisateur n'est plus ajouté directement : il reçoit une invitation (mail + "
+            "GET /gdms/invitations/me/) qu'il accepte ou refuse. Renvoie 201 à la création, "
+            "200 si une invitation est déjà en attente (le mail est renvoyé)."
+        ),
         )
 def add_owner(request,network_slug:str,data:AddOwnerSchemas):
-    network = request.network
-    return add_owner_service(
-        network=network,
-        email=data.email
+    invitation, created = invite_owner(
+        network=request.network,
+        inviter=request.user,
+        email=data.email,
     )
+    return (201 if created else 200), invitation
+
+
+@gdms.get(
+        "{network_slug}/owner/invitations/",
+        tags=["Gestionnaire Network"],
+        response=List[InvitationOut],
+        auth=[PermissionsChecker(permissions=[], owner=True)],
+        summary="Invitations envoyées pour ce réseau",
+        )
+def network_invitations(request, network_slug: str, status: str | None = None):
+    return list_network_invitations(request.network, status)
+
+
+@gdms.post(
+        "{network_slug}/owner/invitations/{invitation_slug}/cancel/",
+        tags=["Gestionnaire Network"],
+        response=InvitationOut,
+        auth=[PermissionsChecker(permissions=[], owner=True)],
+        summary="Annuler une invitation en attente",
+        )
+def network_invitation_cancel(request, network_slug: str, invitation_slug: str):
+    return cancel_invitation(request.network, invitation_slug)
+
+
+@gdms.get(
+        "/invitations/me/",
+        tags=["Invitations"],
+        response=List[InvitationOut],
+        auth=[PermissionsChecker()],
+        summary="Mes invitations à gérer un réseau",
+        description="Par défaut, seulement celles en attente (status=pending). status=all pour tout l'historique.",
+        )
+def my_network_invitations(request, status: str = "pending"):
+    return my_invitations(request.user, None if status == "all" else status)
+
+
+@gdms.post(
+        "/invitations/{invitation_slug}/accept/",
+        tags=["Invitations"],
+        response=InvitationOut,
+        auth=[PermissionsChecker()],
+        summary="Accepter une invitation (vous devenez gérant du réseau)",
+        )
+def accept_network_invitation(request, invitation_slug: str):
+    return respond_invitation(request.user, invitation_slug, accept=True)
+
+
+@gdms.post(
+        "/invitations/{invitation_slug}/decline/",
+        tags=["Invitations"],
+        response=InvitationOut,
+        auth=[PermissionsChecker()],
+        summary="Refuser une invitation",
+        )
+def decline_network_invitation(request, invitation_slug: str):
+    return respond_invitation(request.user, invitation_slug, accept=False)
 
 
 @gdms.patch(

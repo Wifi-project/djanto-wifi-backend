@@ -1,5 +1,4 @@
 networks = [
-    # ── 7 réseaux récupérés ─────────────────────────────────────
     {"networkId": 322467, "name": "STALINE WIFI ZONE",            "ssid": "STALINE WIFI ZONE",             "ssidId": 755331, "onlineDevices": 0,  "portalEnabled": 1, "wifiEnabled": 1, "securityMode": 4, "clientIsolationEnabled": 0, "owner_mail_1": "sekou0sire@gmail.com", "owner_mail_2": None},
     {"networkId": 322755, "name": "MAMOUDOU WIFI ZONE",           "ssid": "Mamoudou wifi zone",            "ssidId": 756067, "onlineDevices": 0,  "portalEnabled": 1, "wifiEnabled": 1, "securityMode": 4, "clientIsolationEnabled": 1, "owner_mail_1": "sekou0sire@gmail.com", "owner_mail_2": "mamoudoukante699@gmail.com"},
     {"networkId": 322996, "name": "CISSÉ WIFI ZONE",              "ssid": "CISSE WIFIZONE",                "ssidId": 756609, "onlineDevices": 2,  "portalEnabled": 1, "wifiEnabled": 1, "securityMode": 4, "clientIsolationEnabled": 0, "owner_mail_1": "sekou0sire@gmail.com", "owner_mail_2": None},
@@ -8,7 +7,6 @@ networks = [
     {"networkId": 323834, "name": "MASSINA WIFI ZONE",            "ssid": "MASSINA WIFI ZONE",             "ssidId": 758531, "onlineDevices": 3,  "portalEnabled": 1, "wifiEnabled": 1, "securityMode": 4, "clientIsolationEnabled": 1, "owner_mail_1": "sekou0sire@gmail.com", "owner_mail_2": None},
     {"networkId": 324010, "name": "ABOU OURY WIFI ZONE",          "ssid": "ABOU WIFI ZONE",                "ssidId": 759000, "onlineDevices": 3,  "portalEnabled": 1, "wifiEnabled": 1, "securityMode": 4, "clientIsolationEnabled": 1, "owner_mail_1": "sekou0sire@gmail.com", "owner_mail_2": "ourydiallo108@gmail.com"},
 
-    # ── 69 réseaux du 1er log ─────────────────────────────────────
     {"networkId": 318343, "name": "MKK BUSINESS WIFI ZONE",       "ssid": "MKK BUSINESS WIFI ZONE",        "ssidId": 745613, "onlineDevices": 3,  "portalEnabled": 1, "wifiEnabled": 1, "securityMode": 4, "clientIsolationEnabled": 0, "owner_mail_1": "sekou0sire@gmail.com", "owner_mail_2": "kaba62452@gmail.com"},
     {"networkId": 318886, "name": "OUMAR WIFI ZONE TOKOUNOUN",    "ssid": "OUMAR WIFI ZONE",               "ssidId": 746852, "onlineDevices": 3,  "portalEnabled": 1, "wifiEnabled": 1, "securityMode": 4, "clientIsolationEnabled": 1, "owner_mail_1": "sekou0sire@gmail.com", "owner_mail_2": "ourydiallo108@gmail.com"},
     {"networkId": 319301, "name": "TOUNKARA WIFI ZONE",           "ssid": "TOUNKARA WIFI ZONE",            "ssidId": 747802, "onlineDevices": 4,  "portalEnabled": 1, "wifiEnabled": 1, "securityMode": 4, "clientIsolationEnabled": 0, "owner_mail_1": "sekou0sire@gmail.com", "owner_mail_2": None},

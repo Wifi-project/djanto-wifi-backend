@@ -18,3 +18,14 @@ node_modules
 docker-compose*.yml
 Dockerfile*
 README.md
+# Ne jamais embarquer de secrets / données locales dans l'image publiée
+jwt-signing.pem
+jwt-signing.pub
+*.pem
+celerybeat-schedule
+staticfiles
+.github
+deploy
+.pre-commit-config.yaml
+.pr_agent.toml
+coverage.xml

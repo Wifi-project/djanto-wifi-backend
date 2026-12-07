@@ -120,7 +120,7 @@ async def delete_voucher_group(request,network_slug,group_id:GroupIdForDelete):
 
     return await ClientService.delete_voucher_group_service(
         network=network,
-        group_id=group_id.model_dump()
+        group_id=group_id.group_id
     )
 
 

@@ -8,6 +8,7 @@ from app.commone.email import (
     send_mail_creation,
     send_mail_password_update,
     send_password_reset_mail,
+    send_mail_registration,
     )
 from urllib.parse import unquote
 from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
@@ -50,13 +51,64 @@ def user_creation(data:dict=[str,str | bool] ):
 
     if group:
         group.users.add(user)
-        username = f'{user.first_name} {user.last_name}'
+    username = f'{user.first_name} {user.last_name}'
 
     signer = TimestampSigner()
     token = signer.sign(user.email)
     
 
     send_mail_creation(username=username,email=user.email,pwd=password,activation_token=token)
+    return user
+
+
+def register_owner_service(data: dict) -> User:
+    """
+    Inscription libre : le type de compte est imposé (propriétaire de réseau),
+    jamais choisi par l'utilisateur. Le compte reste inactif jusqu'à l'activation par mail.
+    """
+    from django.db import IntegrityError, transaction
+    from app.permissions.models import PermissionGroup
+    from app.gdms.utils import PermissionGroupEnum
+
+    email = User.objects.normalize_email(data['email']).strip()
+    password = data['password']
+
+    if data.get('password_confirm') is not None and data['password_confirm'] != password:
+        raise HttpError(400, "Les mots de passe ne correspondent pas.")
+
+    security_check = check_security_password(password=password)
+    if security_check.get("status") is False:
+        raise HttpError(400, security_check["message"])
+
+    if User.objects.filter(email__iexact=email).exists():
+        raise HttpError(409, "Un utilisateur avec ce mail existe déjà.")
+
+    try:
+        with transaction.atomic():
+            user = User.objects.create_user(
+                email=email,
+                password=password,
+                first_name=data['first_name'].strip(),
+                last_name=data['last_name'].strip(),
+                phone_number=data['phone_number'].strip(),
+                address=data.get('address'),
+                user_type=User.OWNERMICROTIK,
+                is_active=False,
+                is_staff=False,
+                is_superuser=False,
+            )
+            group = PermissionGroup.objects.filter(slug=PermissionGroupEnum.INIT_PROPRIETAIRE_NETWORK.value).first()
+            if group:
+                group.users.add(user)
+    except IntegrityError:
+        raise HttpError(409, "Un utilisateur avec ce mail existe déjà.")
+
+    token = TimestampSigner().sign(user.email)
+    send_mail_registration(
+        username=f"{user.first_name} {user.last_name}",
+        email=user.email,
+        activation_token=token,
+    )
     return user
 
 

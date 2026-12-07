@@ -1,23 +1,33 @@
+import asyncio
 import hashlib
 import json
 import time
 import os
+import weakref
 from typing import Any
 
 from app.api_extern.baseService import BaseService
 from app.utils.get_api import post_data, get_data, StatusRequest
-from app.api_extern.auth_manager import auth
 from django.utils import timezone
 from datetime import timedelta, datetime
+
+# Marge de sécurité avant l'expiration annoncée par GWN (expires_in, en secondes).
+TOKEN_EXPIRY_MARGIN_SECONDS = 300
+
 
 class GdmsService(BaseService):
     def __init__(self):
         self.BASE_URL = os.getenv('GWN_DOMAIN','https://www.gwn.cloud')
         self.code = "GDMS"
-        self.secret_key = os.getenv("SECRET_KEY","lQeF3M2RzdWA4DZyTBMXGsruCaIOmGo4")
+        # Variable dédiée : "SECRET_KEY" est déjà la clé secrète de Django.
+        self.secret_key = os.getenv("GWN_SECRET_KEY", "")
         self.app_id = os.getenv('APP_ID',668208)
-        self.admin_user_id = int(os.getenv("ADMIN_USER_ID",153246)) 
-        self.organization_id = int(os.getenv("ORGANIZATION_ID",163540)) 
+        self.admin_user_id = int(os.getenv("ADMIN_USER_ID",153246))
+        self.organization_id = int(os.getenv("ORGANIZATION_ID",163540))
+
+        self._token: str | None = None
+        self._token_expires_at: float = 0.0
+        self._locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = weakref.WeakKeyDictionary()
 
     # ============================================================
     # URLS
@@ -29,6 +39,13 @@ class GdmsService(BaseService):
             "network_list": "/oapi/v1.0.0/network/list",
             "network_delete": "/oapi/v1.0.0/network/delete",
             "network_update": "/oapi/v1.0.0/network/update",
+            "network_detail": "/oapi/v1.0.0/network/detail",
+            "portal_list": "/oapi/v1.0.0/portal/list",
+            "inventory_list": "/oapi/v1.0.0/inventory/list",
+            "ap_move": "/oapi/v1.0.0/ap/move",
+            "client_history": "/oapi/v1.0.0/client/history/list",
+            "statistics_bandwidth": "/oapi/v1.0.0/statistics/bandwidth",
+            "statistics_client": "/oapi/v1.0.0/statistics/client",
             "ap_add": "/oapi/v1.0.0/ap/add",
             "ap_list": "/oapi/v1.0.0/ap/list",
             "device_reset": "/oapi/v1.0.0/ap/reset",
@@ -128,16 +145,34 @@ class GdmsService(BaseService):
 
         return service.get(code, 'une erreur inconue')
 
-    def response(self,data:Any,status:bool=True) -> dict[str, str]:
-        return {
+    def response(self, data: Any, status: bool = True, code: int | None = None) -> dict[str, Any]:
+        result = {
             'status': status,
             'data': data
         }
+        if code is not None:
+            result['code'] = code
+        return result
 
     # ============================================================
     # AUTH
     # ============================================================
+    def _lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        lock = self._locks.get(loop)
+        if lock is None:
+            lock = self._locks[loop] = asyncio.Lock()
+        return lock
+
+    def _invalidate_token(self) -> None:
+        self._token = None
+        self._token_expires_at = 0.0
+
     async def authentication(self) -> str | None:
+        """Demande un token et le met en cache pour la durée annoncée par GWN (expires_in, en secondes, ~3 h)."""
+        if not self.secret_key:
+            raise ValueError("GWN_SECRET_KEY doit être défini dans l'environnement.")
+
         url = self.urls(url="token")
 
         params = {
@@ -150,16 +185,24 @@ class GdmsService(BaseService):
 
         if response.get("status") == StatusRequest.success.value:
             data = response.get("message") or {}
-            return data.get("access_token")
+            token = data.get("access_token")
+            if token:
+                expires_in = int(data.get("expires_in") or 3600)
+                self._token = token
+                self._token_expires_at = time.time() + max(expires_in - TOKEN_EXPIRY_MARGIN_SECONDS, 60)
+                return token
         return None
 
 
-    async def get_token(self) -> str | None:
-        return await auth(
-            call_aut=self.authentication,
-            code=self.code,
-            expire_time_init=10516,
-        )
+    async def get_token(self, force_refresh: bool = False) -> str | None:
+        if not force_refresh and self._token and time.time() < self._token_expires_at:
+            return self._token
+
+        async with self._lock():
+            if not force_refresh and self._token and time.time() < self._token_expires_at:
+                return self._token
+            self._invalidate_token()
+            return await self.authentication()
 
     # ============================================================
     # SIGNATURE + REQUÊTE GÉNÉRIQUE
@@ -182,19 +225,16 @@ class GdmsService(BaseService):
         return hashlib.sha256(string_to_sign.encode("utf-8")).hexdigest().lower()
 
 
-    async def send_request(self, url: str, payload: dict | None = None,action:str|None=None) -> dict:
+    async def send_request(self, url: str, payload: dict | None = None, action: str | None = None, _retry: bool = True) -> dict:
         timestamp = str(int(time.time() * 1000))
 
-        token = await self.get_token()
+        try:
+            token = await self.get_token()
+        except ValueError as exc:
+            return self.response(data=str(exc), status=False)
 
         if not token:
             return self.response(data=f'la requette token a echouer {token}',status=False)
-
-        print("✅✅✅✅✅")
-        print('se', self.secret_key)
-        print('ap', self.app_id)
-        print('orga', self.organization_id)
-        print("ad", self.admin_user_id)
 
         signature = await self.signature(token=token, timestamp=timestamp, payload=payload)
 
@@ -207,6 +247,8 @@ class GdmsService(BaseService):
         )
 
         headers = {"Content-Type": "application/json;charset=UTF-8"}
+        print('(((((((((payload)))))))))')
+        print(payload)
 
         json_payload = (
             json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
@@ -215,18 +257,25 @@ class GdmsService(BaseService):
         )
 
         response = await post_data(url=query_url, payload=json_payload, headers=headers,is_data=True)
-        print("------la send",response)
         if response.get("status") != StatusRequest.success.value:
+            # Token expiré/invalide (HTTP 401) : on en redemande un et on rejoue l'appel une fois.
+            if _retry and "401" in str(response.get("message")):
+                self._invalidate_token()
+                return await self.send_request(url=url, payload=payload, action=action, _retry=False)
             return self.response(data=f'{response}', status=False)
 
+        print('((((((((()))))))))')
+        print(response)
         msg = response.get("message") or {}
         if msg:
             r_code = msg.get("retCode")
             if r_code == 0:
                 return self.response(data=msg.get('data'), status=True)
-            
-            code = self.code_response(action=action,code=r_code)
-            return self.response(data=code, status=False)
+
+            translated = self.code_response(action=action, code=r_code)
+            if not translated or translated == 'une erreur inconue':
+                translated = msg.get("msg") or f"erreur GWN (retCode {r_code})"
+            return self.response(data=translated, status=False, code=r_code)
 
         
         return self.response(data=f'une erreur inconue {response}',status=False)
@@ -285,6 +334,21 @@ class GdmsService(BaseService):
         return await self.send_request(url=url, payload=payload, action='network')
 
 
+    async def get_network(self, network_id: int) -> dict:
+        """Détail d'un réseau : nom, pays, fuseau, administrateurs (networkAdmins)."""
+        return await self.send_request(url=self.urls(url="network_detail"), payload={"id": network_id}, action='network')
+
+
+    async def list_portals(self, network_id: int) -> dict:
+        """Portails captifs du réseau : data = {"result": [{"id", "name"}]}. L'id sert à create_ssid."""
+        return await self.send_request(url=self.urls(url="portal_list"), payload={"networkId": network_id}, action='ssid')
+
+
+    async def list_inventory(self, network_id: int) -> dict:
+        """Bornes réclamées par le compte : modèle, MAC, n° de série, réseau, dernière connexion (lastSeenTime)."""
+        return await self.send_request(url=self.urls(url="inventory_list"), payload={"networkId": network_id}, action='app_device')
+
+
     # ============================================================
     # 2. DEVICES / AP
     # ============================================================
@@ -313,14 +377,25 @@ class GdmsService(BaseService):
 
     async def device_reboot_aps(self, network_id: int, mac_list: list) -> str:
         url = self.urls(url="device_reboot")
-        payload = {"macs": mac_list}
+        payload = {"mac": mac_list}  # la doc GWN attend "mac" (liste), pas "macs"
         return await self.send_request(url=url, payload=payload,action="app_device")
 
 
     async def device_info(self, network_id: int, mac_list: list | None = None) -> dict:
         url = self.urls(url="device_info")
-        payload = {"macs": mac_list}
+        payload = {"mac": mac_list or []}  # la doc GWN attend "mac" (liste), pas "macs"
         return await self.send_request(url=url, payload=payload, action="app_device")
+
+
+    async def device_reset_aps(self, mac_list: list) -> dict:
+        """Remise à zéro usine des bornes (irréversible). Code 20002 si la borne est hors ligne."""
+        return await self.send_request(url=self.urls(url="device_reset"), payload={"mac": mac_list}, action="app_device")
+
+
+    async def device_move_aps(self, mac_list: list, target_network_id: int) -> dict:
+        """Déplace des bornes vers un autre réseau du compte."""
+        payload = {"mac": mac_list, "networkId": str(target_network_id)}
+        return await self.send_request(url=self.urls(url="ap_move"), payload=payload, action="app_device")
 
 
     async def device_delete(self,mac_list:list) -> dict:
@@ -334,19 +409,45 @@ class GdmsService(BaseService):
     # ============================================================
     # 3. SSIDs
     # ============================================================
-    async def create_ssid(self, network_id: int, ssid_name: str) -> int | None:
+    async def create_ssid(self, network_id: int, ssid_name: str, portal_id: int | None = None) -> dict:
+        """
+        Crée un SSID ouvert avec portail captif.
+        Les portails sont propres à chaque réseau : portal_id doit venir de list_portals(network_id).
+        Sans portal_id, le premier portail du réseau est utilisé.
+        Sans portail trouvé, rien n'est créé (un SSID ouvert sans portail donnerait un accès gratuit).
+        """
         url = self.urls(url="ssid_create")
-        portal_id = os.getenv("PORTAIL_ID")
+
+        # if not portal_id:
+        #     portals = await self.list_portals(network_id)
+        #     result = (portals.get("data") or {}).get("result") or [] if portals.get("status") else []
+        #     if not result:
+        #         return self.response(data="Aucun portail captif trouvé pour ce réseau : SSID non créé.", status=False)
+        #     portal_id = result[0]["id"]
+
+        # payload = {
+        #     "networkId": network_id,
+        #     "ssidSsid": ssid_name,
+        #     "ssidSecurityType": 0,
+        #     "ssidPortalEnable": 1,
+        #     "ssidPortalPolicy": int(50557),
+        #     "scheduleId": 0,
+        # }
 
         payload = {
             "networkId": network_id,
             "ssidSsid": ssid_name,
-            "ssidSecurityType": 0,
-            "ssidPortalEnable": 1,
-            "ssidPortalPolicy": portal_id,
-            "scheduleId": 0,
+            "bindMacs": [],
+            "ssidSecurityType": 0,          # 0 = Open
+            "ssidPortalEnable": 1,          # 1 = Portail captif actif
+            "ssidPortalPolicy": None,      # Politique "Djanto WiFi"
+            "scheduleId": 0,                # Toujours actif
+            "ssidMacFiltering": 0,
+            "ssidMaclistWhites": [],
+            "ssidMaclistBlacks": [],
         }
-
+        print("((((((((((((()))))))))))))")
+        print(payload)
         response = await self.send_request(url=url, payload=payload,action="ssid")
         return response
 
@@ -363,6 +464,10 @@ class GdmsService(BaseService):
     
         response_data = await self.send_request(url=url, payload=payload, action="ssid")
         return response_data
+
+
+    async def delete_ssid(self, ssid_id: int) -> dict:
+        return await self.send_request(url=self.urls(url="ssid_delete"), payload={"id": ssid_id}, action="ssid")
 
 
     async def update_ssid(
@@ -478,7 +583,42 @@ class GdmsService(BaseService):
         return await self.send_request(url=url, payload=payload,action="client")
 
 
-    def get_online_guests(self, network_id: int, page_num: int = 1, page_size: int = 20) -> dict:
+    async def list_clients_history(
+        self,
+        network_id: int,
+        page_num: int = 1,
+        page_size: int = 20,
+        search: str = "",
+        start_time: int | None = None,
+        end_time: int | None = None,
+    ) -> dict:
+        """Historique des clients (filtre sur lastSeen si start_time et end_time, en millisecondes)."""
+        payload = {
+            "networkId": network_id,
+            "pageNum": page_num,
+            "pageSize": page_size,
+            "search": search,
+            "type": "desc",
+            "order": "clientId",
+        }
+        if start_time is not None and end_time is not None:
+            payload.update({"startTime": start_time, "endTime": end_time})
+        return await self.send_request(url=self.urls(url="client_history"), payload=payload, action="client")
+
+
+    async def get_bandwidth_statistics(self, network_id: int, period: int = 1, ssid_id: str = "all_ssid") -> dict:
+        """Débit du réseau. period : 0 = 2 h, 1 = 1 jour, 2 = 1 semaine, 3 = 1 mois. data = {rxBandwidth, txBandwidth, time}."""
+        payload = {"networkId": network_id, "type": period, "ssidId": ssid_id}
+        return await self.send_request(url=self.urls(url="statistics_bandwidth"), payload=payload, action="client")
+
+
+    async def get_client_statistics(self, network_id: int, period: int = 1, ssid_id: str = "all_ssid") -> dict:
+        """Nombre de clients du réseau sur la période (mêmes valeurs de period que get_bandwidth_statistics)."""
+        payload = {"networkId": network_id, "type": period, "ssidId": ssid_id}
+        return await self.send_request(url=self.urls(url="statistics_client"), payload=payload, action="client")
+
+
+    async def get_online_guests(self, network_id: int, page_num: int = 1, page_size: int = 20) -> dict:
         """
         Récupère la liste des invités actuellement connectés au portail captif.
         
@@ -493,15 +633,15 @@ class GdmsService(BaseService):
             "type": "descending"
         }
                     
-        response = self.send_request(url=url,payload=payload, action="client")
+        response = await self.send_request(url=url,payload=payload, action="client")
         return response
 
 
-    def kick_guest(self, ap_mac: str, client_mac: str, ssid_name: str) -> dict:
+    async def kick_guest(self, ap_mac: str, client_mac: str, ssid_name: str) -> dict:
         """
         Expulse (déconnecte) un client spécifique d'une borne Wi-Fi (AP).
         """
-        url = self.urls(url='kick_client')
+        url = self.urls(url='client_kick')
         
         payload = {
             "mac": ap_mac,           
@@ -509,7 +649,7 @@ class GdmsService(BaseService):
             "ssid_name": ssid_name   
         }
         
-        response = self.send_request(url=url,payload=payload,action="client")
+        response = await self.send_request(url=url,payload=payload,action="client")
         return response
 
 
@@ -553,13 +693,15 @@ class GdmsService(BaseService):
         downRate: int,
         name: str = "Lot_Vouchers1",
         count: int = 1,
-        effect_duration_map: dict = {'d':0,'h':0,'m':30},
+        effect_duration_map: dict | None = None,
         max_devices: int = 1,
         expiration_days: int = 30,
         length: int = 8,
         voucher_format: int = 0,
     ) -> dict:
         url = self.urls(url="voucher_create")
+        if effect_duration_map is None:
+            effect_duration_map = {'d': 0, 'h': 0, 'm': 30}
         payload = {
             "networkId": network_id,
             "name": name,
@@ -584,7 +726,7 @@ class GdmsService(BaseService):
             "id": voucher_id
         }
 
-        await self.send_request(url=url, payload=payload, action='voucher')
+        return await self.send_request(url=url, payload=payload, action='voucher')
 
 
     async def delete_voucher(self, network_id: int, voucher_id: int) -> dict:

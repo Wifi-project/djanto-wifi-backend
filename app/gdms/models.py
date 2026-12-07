@@ -87,6 +87,42 @@ class NetworkOwner(Base):
 
 
 
+class InvitationStatus(models.TextChoices):
+    PENDING = "pending", "En attente"
+    ACCEPTED = "accepted", "Acceptée"
+    DECLINED = "declined", "Refusée"
+    CANCELLED = "cancelled", "Annulée"
+    EXPIRED = "expired", "Expirée"
+
+
+class NetworkInvitation(Base):
+    """Invitation d'un utilisateur existant à devenir gérant d'un réseau."""
+
+    network = models.ForeignKey(Network, on_delete=models.CASCADE, related_name="invitations")
+    invited_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="network_invitations")
+    invited_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, related_name="sent_network_invitations"
+    )
+    status = models.CharField(max_length=20, choices=InvitationStatus, default=InvitationStatus.PENDING)
+    expires_at = models.DateTimeField()
+    responded_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-sent_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["network", "invited_user"],
+                condition=models.Q(status="pending"),
+                name="uniq_pending_invitation_per_network_user",
+            ),
+        ]
+
+    @property
+    def is_expired(self) -> bool:
+        return self.expires_at <= timezone.now()
+
+
 class Gdms(Base):
     """le routeur gdms"""
     description = models.CharField(max_length=250, null=True, blank=True)

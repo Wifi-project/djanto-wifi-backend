@@ -106,22 +106,42 @@ def retrive_network_service(user:User,network_slug:str):
 
 async def update_network_service(network:Network, data:dict[str,str]) -> Network:
     network_id = network.network_id
+    ssid = network.site_id
+
     new_name = data.get('name')
+    description = data.get("description")
 
     response = await gdms_service.update_network(
         network_id=network_id,
         network_name=new_name
     )
-
+    print('((((((()))))))')
+    print(response)
     if not response.get('status'):
         raise HttpError(
             status_code=HTTPStatus.BAD_REQUEST,
             message=f"erreur lors de la modification de network {response.get('data')}"
         )
 
+    response_ssid = await gdms_service.update_ssid(
+        network_id=network_id,
+        ssid_id=ssid,
+        new_name= new_name,
+        current_ssid_name= network.name
+        )
+
+    print(response_ssid)
+
+    if not response_ssid.get('status'):
+        raise HttpError(
+            status_code=HTTPStatus.BAD_REQUEST,
+            message=f"erreur lors de la modification du ssid {response_ssid.get('data')}"
+        )
+
     db_network = await Network.objects.filter(slug=network.slug).afirst()
     db_network.name = new_name
-    db_network.asave(update_fields=['name'])
+    db_network.description = description
+    db_network.asave(update_fields=['name','description'])
 
     return db_network
 
@@ -410,47 +430,28 @@ def create_owner_service(network:Network,owner_data:dict) -> NetworkOwner:
             )
     pwd = secrets.token_urlsafe(8)
     user = User.objects.create_user(**owner_data,user_type=User.OWNERMICROTIK, password=pwd)
-    group = PermissionGroup.objects.filter(slug = PermissionGroupEnum.GERANT_MICROTIK.value).first()
-    # permis = set(perm for perm in group.permissions.all())
+    group = PermissionGroup.objects.filter(slug = PermissionGroupEnum.GERANT_NETWORK.value).first()
 
     network_owner = NetworkOwner.objects.create(
         network=network,
         user = user
     )
-    # network_owner.permissions.add(*permis)
-    network_owner.group_permissions.add(group)
-    username = f"{user.first_name} {user.last_name} "
-    send_mail_creation(username=username, email=user.email,pwd=pwd)
-
-    return network_owner
-
-
-
-def add_owner_service(network:NetworkOwner, email:str) -> NetworkOwner:
-    user = User.objects.filter(email=email).first()
-    if not user:
-        raise HttpError(status_code=HTTPStatus.BAD_REQUEST,
-                        message="aucun utilisateur associer à ce mail."
-                        )
-
-    if NetworkOwner.objects.filter(network=network, user=user).exists():
-        raise HttpError(
-            status_code=HTTPStatus.BAD_REQUEST,
-            message="Cet utilisateur figure deja parmis les gerant de ce reseau."
-        )
-    
-    network_owner = NetworkOwner.objects.create(
-        network=network,
-        user=user
+    if group:
+        network_owner.group_permissions.add(group)
+    username = f"{user.first_name} {user.last_name}"
+    from django.core.signing import TimestampSigner
+    send_mail_creation(
+        username=username,
+        email=user.email,
+        pwd=pwd,
+        activation_token=TimestampSigner().sign(user.email),
     )
 
-    group = PermissionGroup.objects.filter(slug = PermissionGroupEnum.GERANT_MICROTIK.value).first()
-    # permis = set(perm for perm in group.permissions.all())
-
-    # network_owner.permissions.add(*permis)
-    network_owner.group_permissions.add(group)
-
     return network_owner
+
+
+# L'ajout direct d'un utilisateur existant (add_owner_service) est remplacé par une
+# invitation à accepter ou refuser : voir app/gdms/invitations.py.
 
 
 

@@ -82,6 +82,10 @@ class NetworkInSchemas(Schema):
     network: NetworkBaseCreateSchemas
     configuration: ConfigurationInSchema
 
+class NetworkUpdateSchemas(Schema):
+    name: str
+    description: str 
+    
 
 from pydantic import ConfigDict
 
@@ -238,3 +242,55 @@ class ApListOutSchema(Schema):
     totalPage: int
     online: int
     currentPage: int
+
+#------------------------- Invitations de gérants -------------------------#
+
+class InvitationOut(Schema):
+    slug: str
+    status: str
+    network_slug: str
+    network_name: str
+    invited_email: str
+    invited_name: str
+    invited_by_name: str | None = None
+    sent_at: datetime
+    expires_at: datetime
+    responded_at: datetime | None = None
+
+    @staticmethod
+    def resolve_network_slug(obj):
+        return obj.network.slug
+
+    @staticmethod
+    def resolve_network_name(obj):
+        return obj.network.name
+
+    @staticmethod
+    def resolve_invited_email(obj):
+        return obj.invited_user.email
+
+    @staticmethod
+    def resolve_invited_name(obj):
+        return obj.invited_user.get_username
+
+    @staticmethod
+    def resolve_invited_by_name(obj):
+        return obj.invited_by.get_username if obj.invited_by else None
+
+
+#------------------- Permissions de l'utilisateur connecté -------------------#
+
+class MyPermissionGroupOut(Schema):
+    slug: str
+    name: str
+
+
+class MyNetworkPermissionsOut(Schema):
+    network_slug: str
+    network_name: str
+    user_type: str
+    is_superuser: bool
+    is_network_owner: bool = Field(..., description="L'utilisateur a une ligne NetworkOwner sur ce réseau")
+    network_groups: List[MyPermissionGroupOut] = Field(..., description="Groupes rattachés au NetworkOwner")
+    global_groups: List[MyPermissionGroupOut] = Field(..., description="Groupes globaux de l'utilisateur")
+    permissions: List[str] = Field(..., description="Codes effectifs (globaux + réseau), triés")
