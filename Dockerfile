@@ -35,10 +35,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libffi8 \
     && rm -rf /var/lib/apt/lists/*
 
-# Créer user non-root + dossier /app
-RUN groupadd -r app && useradd -r -g app app \
+# ✅ CORRECTION : UID/GID explicites alignés sur l'utilisateur hôte (djanto = 1001)
+# - groupadd -g 1001 : GID fixe pour le groupe "app"
+# - useradd -u 1001  : UID fixe pour l'utilisateur "app"
+# - -m              : crée le home (utile pour --reload, caches, etc.)
+# - suppression de -r : c'est lui qui attribuait un UID aléatoire (système)
+RUN groupadd -g 1001 app && useradd -u 1001 -g app -m app \
     && mkdir -p ${APP_HOME} \
-    && chown app:app ${APP_HOME}
+    && chown -R app:app ${APP_HOME}
 
 WORKDIR ${APP_HOME}
 
