@@ -3,7 +3,7 @@ import os
 
 def send_mail_creation(username: str, email: str, pwd: str, activation_token: str):
     # Construction du lien d'activation complet (ex: https://tondomaine.com/api/profile/users/activate/?token=...)
-    reset_link = f"{os.getenv('DJANTO_DOMAINE','https://www.djantowifi.com')}/password/reset/{activation_token}/"
+    reset_link = f"{os.getenv('DJANTO_DOMAINE','https://www.djantowifi.com')}/active/{activation_token}/"
 
     sender_email(
         subject="Création de votre compte - Bienvenue sur Djanto wifi",
