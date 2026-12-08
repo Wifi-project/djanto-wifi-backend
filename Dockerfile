@@ -45,8 +45,8 @@ WORKDIR ${APP_HOME}
 # Copier le venv préparé dans le builder
 COPY --chown=app:app --from=builder /opt/venv /opt/venv
 
-
 # Copier le code du projet
+# (Les fichiers jwt-signing.pem et .pub sont exclus par .dockerignore, c'est normal)
 COPY --chown=app:app . .
 
 # Rendre le script exécutable
