@@ -32,7 +32,6 @@ def env_required(name: str) -> str:
 # =====================================================================
 # Base
 # =====================================================================
-DEBUG = False
 
 SECRET_KEY = env_required("SECRET_KEY")
 if SECRET_KEY.startswith("django-insecure"):
