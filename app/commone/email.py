@@ -3,7 +3,7 @@ import os
 
 def send_mail_creation(username: str, email: str, pwd: str, activation_token: str):
     # Construction du lien d'activation complet (ex: https://tondomaine.com/api/profile/users/activate/?token=...)
-    reset_link = f"https://www.djantowifi.com/password/reset/{activation_token}/"
+    reset_link = f"{os.getenv('DJANTO_DOMAINE','www.djantowifi.com')}/password/reset/{activation_token}/"
 
     sender_email(
         subject="Création de votre compte - Bienvenue sur Djanto wifi",
@@ -14,7 +14,7 @@ def send_mail_creation(username: str, email: str, pwd: str, activation_token: st
             f"   • Email : {email}\n"
             f"   • Mot de passe temporaire : {pwd}\n\n"
             f"Veuillez activer votre compte en cliquant sur le lien ci-dessous :\n"
-            f"🔗 {activation_token}\n\n"
+            f"🔗 {reset_link}\n\n"
             f"⚠️ Ce lien est valable pendant 24 heures.\n\n"
             f"   • Ne partagez jamais vos identifiants\n\n"
             f"Cordialement,\n"
@@ -43,8 +43,8 @@ def send_mail_password_update(username: str, email: str, new_pwd: str):
 
 def send_password_reset_mail(username: str, email: str, reset_token: str):
     # Lien pointant vers ton front ou ton API de réinitialisation (ex: /reset-password?token=...)
-    # reset_link = f"{os.getenv('DJANTO_DOMAINE')}/password/reset/{reset_token}/"
-    reset_link = f"https://www.djantowifi.com/password/reset/{reset_token}/"
+    reset_link = f"{os.getenv('DJANTO_DOMAINE','www.djantowifi.com')}/password/reset/{reset_token}/"
+    # reset_link = f"https://www.djantowifi.com/password/reset/{reset_token}/"
 
     sender_email(
         subject="Réinitialisation de votre mot de passe - Djanto wifi",
