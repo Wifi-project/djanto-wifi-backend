@@ -121,7 +121,7 @@ services:
     env_file:
       - .env
     # ports:
-    #   - "15672:15672" # Pour accéder à l'interface web de RabbitMQ (pensez à restreindre l'IP source dans AWS)
+    #   - "15672:15672"
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
     healthcheck:
@@ -139,6 +139,9 @@ services:
     container_name: django
     env_file:
       - .env
+    volumes:
+      - ./jwt-signing.pem:/app/jwt-signing.pem:ro
+      - ./jwt-signing.pub:/app/jwt-signing.pub:ro
     depends_on:
       db:
         condition: service_healthy
@@ -156,6 +159,9 @@ services:
     command: ["celery -A config worker --loglevel=info"]
     env_file:
       - .env
+    volumes:
+      - ./jwt-signing.pem:/app/jwt-signing.pem:ro
+      - ./jwt-signing.pub:/app/jwt-signing.pub:ro
     depends_on:
       web:
         condition: service_started
@@ -173,6 +179,9 @@ services:
     command: ["celery -A config beat --loglevel=info"]
     env_file:
       - .env
+    volumes:
+      - ./jwt-signing.pem:/app/jwt-signing.pem:ro
+      - ./jwt-signing.pub:/app/jwt-signing.pub:ro
     depends_on:
       web:
         condition: service_started
