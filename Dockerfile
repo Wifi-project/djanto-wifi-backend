@@ -52,9 +52,6 @@ COPY --chown=app:app . .
 # Rendre le script exécutable
 RUN chmod +x /app/entrypoint.sh
 
-# Donner les droits sur les clés JWT à l'utilisateur app
-RUN chown app:app /app/jwt-signing.pem /app/jwt-signing.pub
-
 # Passer en utilisateur non-root
 USER app
 
@@ -66,4 +63,5 @@ EXPOSE 8000
 
 # Définir l'entrypoint et la commande par défaut
 ENTRYPOINT ["/app/entrypoint.sh"]
-CMD ["uvicorn", "config.asgi:application", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+CMD ["uvicorn", "config.asgi:application", "--host", "0.0.0.0", "--port", "8000"]
+# CMD ["uvicorn", "config.asgi:application", "--host", "0.0.0.0", "--port", "8000", "--reload"]
