@@ -45,15 +45,19 @@ WORKDIR ${APP_HOME}
 # Copier le venv préparé dans le builder
 COPY --chown=app:app --from=builder /opt/venv /opt/venv
 
+# ✅ CORRECTION : On copie les fichiers JWT AVANT le reste du code.
+# Cela force Docker à les inclure même si .dockerignore les exclut.
+COPY jwt-signing.pem /app/jwt-signing.pem
+COPY jwt-signing.pub /app/jwt-signing.pub
+
 # Copier le code du projet
 COPY --chown=app:app . .
 
-# ✅ AJOUT : Copie explicite des clés JWT
-COPY --chown=app:app jwt-signing.pem /app/jwt-signing.pem
-COPY --chown=app:app jwt-signing.pub /app/jwt-signing.pub
-
 # Rendre le script exécutable
 RUN chmod +x /app/entrypoint.sh
+
+# Donner les droits sur les clés JWT à l'utilisateur app
+RUN chown app:app /app/jwt-signing.pem /app/jwt-signing.pub
 
 # Passer en utilisateur non-root
 USER app
