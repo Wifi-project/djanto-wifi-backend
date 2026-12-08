@@ -30,8 +30,8 @@ class HmacGen:
 class DjomyClient(BaseService):
 
     def __init__(self):
-        self.api_key = os.getenv('DJOMY-API-KEY',)
-        self.secret_key = os.getenv('DJOMY-SECRET-KEY',)
+        self.api_key = os.getenv('DJOMY_API_KEY',)
+        self.secret_key = os.getenv('DJOMY_SECRET_KEY',)
         self.base_url = os.getenv("BASE_URL",)
         self.code = "djomy"
         self.return_url = "https://www.test.com"
