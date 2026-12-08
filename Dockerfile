@@ -35,11 +35,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libffi8 \
     && rm -rf /var/lib/apt/lists/*
 
-# ✅ CORRECTION : UID/GID explicites alignés sur l'utilisateur hôte (djanto = 1001)
-# - groupadd -g 1001 : GID fixe pour le groupe "app"
-# - useradd -u 1001  : UID fixe pour l'utilisateur "app"
-# - -m              : crée le home (utile pour --reload, caches, etc.)
-# - suppression de -r : c'est lui qui attribuait un UID aléatoire (système)
+# ✅ UID/GID explicites alignés sur l'utilisateur hôte (djanto = 1001)
 RUN groupadd -g 1001 app && useradd -u 1001 -g app -m app \
     && mkdir -p ${APP_HOME} \
     && chown -R app:app ${APP_HOME}
@@ -49,13 +45,17 @@ WORKDIR ${APP_HOME}
 # Copier le venv préparé dans le builder
 COPY --chown=app:app --from=builder /opt/venv /opt/venv
 
-# Copier le code du projet (inclut entrypoint.sh)
+# Copier le code du projet
 COPY --chown=app:app . .
 
-# Rendre le script exécutable sous ROOT avant de basculer d'utilisateur
+# ✅ AJOUT : Copie explicite des clés JWT
+COPY --chown=app:app jwt-signing.pem /app/jwt-signing.pem
+COPY --chown=app:app jwt-signing.pub /app/jwt-signing.pub
+
+# Rendre le script exécutable
 RUN chmod +x /app/entrypoint.sh
 
-# Passer en utilisateur non-root pour des raisons de sécurité
+# Passer en utilisateur non-root
 USER app
 
 EXPOSE 8000
