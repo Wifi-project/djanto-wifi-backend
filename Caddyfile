@@ -1,0 +1,13 @@
+{
+    email dounoh0@gmail.com
+}
+
+api.djantowifi.com {
+    encode zstd gzip
+    # Utilise 'web' (le nom du service) au lieu de 'django' (le container_name)
+    reverse_proxy web:8000 {
+        header_up X-Forwarded-Proto https
+        header_up X-Real-IP {remote_host}
+    }
+}
+
