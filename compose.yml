@@ -182,7 +182,7 @@ services:
     networks:
       - djanto_network
 
-  caddy:
+    caddy:
     image: caddy:latest
     container_name: caddy
     restart: unless-stopped
@@ -193,6 +193,8 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile
       - caddy_data:/data
       - caddy_config:/config
+    depends_on:
+      - web  
     networks:
       - djanto_network
 
