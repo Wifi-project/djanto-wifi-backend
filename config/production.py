@@ -43,8 +43,7 @@ if SECRET_KEY.startswith("django-insecure"):
 # =====================================================================
 ALLOWED_HOSTS = env_list("ALLOWED_HOSTS")
 # Exemple attendu en prod :
-# ALLOWED_HOSTS=api.djantowifi.com,ec2-16-192-199-229.eu-north-1.compute.amazonaws.com
-
+# ALLOWED_HOSTS=["api.djantowifi.com","16.16.139.79","www.djantowifi.com","localhost","127.0.0.1"]
 
 # =====================================================================
 # CORS : autorise le front à appeler l'API
@@ -77,13 +76,14 @@ CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS") or [
 # =====================================================================
 # Ces lignes sont commentées pour éviter de bloquer le débogage.
 # Une fois le CORS réglé et le HTTPS validé, décommentez-les progressivement.
-#
-# SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-# SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", False)
-# SESSION_COOKIE_SECURE = True
-# CSRF_COOKIE_SECURE = True
-# SECURE_HSTS_SECONDS = int(os.getenv("SECURE_HSTS_SECONDS", "0"))
 
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", True)
+SESSION_COOKIE_SECURE = True
+CSRF_COOKIE_SECURE = True
+SECURE_HSTS_SECONDS = int(os.getenv("SECURE_HSTS_SECONDS", "0"))
+X_FRAME_OPTIONS = "DENY"
+SECURE_CONTENT_TYPE_NOSNIFF = True
 
 # =====================================================================
 # Logs (sortie console, visible via docker logs)
