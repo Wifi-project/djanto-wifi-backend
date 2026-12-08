@@ -243,7 +243,7 @@ async def init_configuration(data:dict, network_data:dict,user):
     p = paymentMethod.value if not isinstance(paymentMethod, str) else paymentMethod,
     phone = data.get('phone_number')
 
-    payement_db = PaymentMethod.objects.afilter(code = p ).afirst()
+    payement_db = PaymentMethod.objects.filter(code = p ).afirst()
 
     if not payement_db:
         raise HttpError(
