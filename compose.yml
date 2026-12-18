@@ -1,104 +1,3 @@
-services:
-  db:
-    image: postgres:16-alpine
-    container_name: postgres
-    env_file:
-      - .env
-    volumes:
-      - postgres-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-djanto}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    networks:
-      - djanto_network
-
-  rabbitmq:
-    image: rabbitmq:3-management-alpine
-    container_name: rabbitmq
-    env_file:
-      - .env
-    ports:
-      - "15672:15672"
-    volumes:
-      - rabbitmq-data:/var/lib/rabbitmq
-    healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
-    networks:
-      - djanto_network
-
-  web:
-    build: .
-    image: wifi-web:latest
-    container_name: django
-    volumes:
-      - .:/app
-    ports:
-      - "8000:8000"
-    env_file:
-      - .env
-    depends_on:
-      db:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - djanto_network
-
-  celery_worker:
-    build: .
-    image: wifi-web:latest
-    container_name: djanto-celery-worker
-    # Utilise sh pour lancer celery sans passer par entrypoint.sh (migrations)
-    entrypoint: ["/bin/sh", "-c"]
-    command: ["celery -A config worker --loglevel=info"]
-    volumes:
-      - .:/app
-    env_file:
-      - .env
-    depends_on:
-      web:
-        condition: service_started
-      rabbitmq:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - djanto_network
-
-  celery_beat:
-    build: .
-    image: wifi-web:latest
-    container_name: djanto-celery-beat
-    entrypoint: ["/bin/sh", "-c"]
-    command: ["celery -A config beat --loglevel=info"]
-    volumes:
-      - .:/app
-    env_file:
-      - .env
-    depends_on:
-      web:
-        condition: service_started
-      rabbitmq:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - djanto_network
-
-networks:
-  djanto_network:
-    driver: bridge
-
-volumes:
-  postgres-data:
-  rabbitmq-data:
-
-
 # services:
 #   db:
 #     image: postgres:16-alpine
@@ -120,8 +19,8 @@ volumes:
 #     container_name: rabbitmq
 #     env_file:
 #       - .env
-#     # ports:
-#     #   - "15672:15672"
+#     ports:
+#       - "15672:15672"
 #     volumes:
 #       - rabbitmq-data:/var/lib/rabbitmq
 #     healthcheck:
@@ -137,11 +36,12 @@ volumes:
 #     build: .
 #     image: wifi-web:latest
 #     container_name: django
+#     volumes:
+#       - .:/app
+#     ports:
+#       - "8000:8000"
 #     env_file:
 #       - .env
-#     volumes:
-#       - ./jwt-signing.pem:/app/jwt-signing.pem:ro
-#       - ./jwt-signing.pub:/app/jwt-signing.pub:ro
 #     depends_on:
 #       db:
 #         condition: service_healthy
@@ -155,13 +55,13 @@ volumes:
 #     build: .
 #     image: wifi-web:latest
 #     container_name: djanto-celery-worker
+#     # Utilise sh pour lancer celery sans passer par entrypoint.sh (migrations)
 #     entrypoint: ["/bin/sh", "-c"]
 #     command: ["celery -A config worker --loglevel=info"]
+#     volumes:
+#       - .:/app
 #     env_file:
 #       - .env
-#     volumes:
-#       - ./jwt-signing.pem:/app/jwt-signing.pem:ro
-#       - ./jwt-signing.pub:/app/jwt-signing.pub:ro
 #     depends_on:
 #       web:
 #         condition: service_started
@@ -177,33 +77,16 @@ volumes:
 #     container_name: djanto-celery-beat
 #     entrypoint: ["/bin/sh", "-c"]
 #     command: ["celery -A config beat --loglevel=info"]
+#     volumes:
+#       - .:/app
 #     env_file:
 #       - .env
-#     volumes:
-#       - ./jwt-signing.pem:/app/jwt-signing.pem:ro
-#       - ./jwt-signing.pub:/app/jwt-signing.pub:ro
 #     depends_on:
 #       web:
 #         condition: service_started
 #       rabbitmq:
 #         condition: service_healthy
 #     restart: unless-stopped
-#     networks:
-#       - djanto_network
-
-#   caddy:
-#     image: caddy:latest
-#     container_name: caddy
-#     restart: unless-stopped
-#     ports:
-#       - "80:80"
-#       - "443:443"
-#     volumes:
-#       - ./Caddyfile:/etc/caddy/Caddyfile
-#       - caddy_data:/data
-#       - caddy_config:/config
-#     depends_on:
-#       - web  
 #     networks:
 #       - djanto_network
 
@@ -214,5 +97,122 @@ volumes:
 # volumes:
 #   postgres-data:
 #   rabbitmq-data:
-#   caddy_data:
-#   caddy_config:
+
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: postgres
+    env_file:
+      - .env
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-djanto}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - djanto_network
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: rabbitmq
+    env_file:
+      - .env
+    # ports:
+    #   - "15672:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - djanto_network
+
+  web:
+    build: .
+    image: wifi-web:latest
+    container_name: django
+    env_file:
+      - .env
+    volumes:
+      - ./jwt-signing.pem:/app/jwt-signing.pem:ro
+      - ./jwt-signing.pub:/app/jwt-signing.pub:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - djanto_network
+
+  celery_worker:
+    build: .
+    image: wifi-web:latest
+    container_name: djanto-celery-worker
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["celery -A config worker --loglevel=info"]
+    env_file:
+      - .env
+    volumes:
+      - ./jwt-signing.pem:/app/jwt-signing.pem:ro
+      - ./jwt-signing.pub:/app/jwt-signing.pub:ro
+    depends_on:
+      web:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - djanto_network
+
+  celery_beat:
+    build: .
+    image: wifi-web:latest
+    container_name: djanto-celery-beat
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["celery -A config beat --loglevel=info"]
+    env_file:
+      - .env
+    volumes:
+      - ./jwt-signing.pem:/app/jwt-signing.pem:ro
+      - ./jwt-signing.pub:/app/jwt-signing.pub:ro
+    depends_on:
+      web:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - djanto_network
+
+  caddy:
+    image: caddy:latest
+    container_name: caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web  
+    networks:
+      - djanto_network
+
+networks:
+  djanto_network:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
+  caddy_data:
+  caddy_config:
