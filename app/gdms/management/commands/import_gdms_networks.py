@@ -7,7 +7,7 @@ from app.gdms.models import Gdms, Network, NetworkOwner
 from app.gdms.utils import PermissionGroupEnum
 from app.permissions.models import PermissionGroup
 from app.users.models import User
-from app.gdms.management.commands import migration_2
+from app.gdms.management.commands import migration
 from django.utils import timezone
 from datetime import datetime, timedelta
 
@@ -36,7 +36,7 @@ class Command(BaseCommand):
         group = PermissionGroup.objects.prefetch_related('permissions').filter(slug=PermissionGroupEnum.PROPRIETAIRE_NETWORK.value).first()
         permissions = group.permissions.values_list(flat=True)
 
-        for data in migration_2.networks:
+        for data in migration.networks:
             networkId = data.get('networkId')
             name= data.get("name")
             ssidId = data.get("ssidId")

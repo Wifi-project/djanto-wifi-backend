@@ -154,3 +154,9 @@ docker compose exec web python manage.py import_gdms_networks --create-users
 
 - Les réseaux importés n'ont **ni abonnement ni frais de configuration payés**. Les routes protégées par `has_subscription=True` leur sont refusées tant que ce n'est pas renseigné.
 - `migration_1.py` et `migration_2.py` contiennent les emails des gérants : **ne pas les commiter**.
+
+
+cd ~/back
+rm -rf jwt-signing.pem jwt-signing.pub
+touch jwt-signing.pem jwt-signing.pub
+ls -la jwt-signing.pem jwt-signing.pub
