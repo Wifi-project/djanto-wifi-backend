@@ -126,7 +126,9 @@ def my_invitations(user: User, status: str | None):
 def respond_invitation(user: User, slug: str, accept: bool) -> NetworkInvitation:
     with db_transaction.atomic():
         invitation = (
-            NetworkInvitation.objects.select_for_update()
+            # of=("self",) : verrouille seulement l'invitation. invited_by peut être vide
+            # (LEFT JOIN), et PostgreSQL refuse FOR UPDATE sur ce côté de la jointure.
+            NetworkInvitation.objects.select_for_update(of=("self",))
             .select_related("network", "invited_by", "invited_user")
             .filter(invited_user=user, slug=slug)
             .first()
@@ -158,8 +160,8 @@ def respond_invitation(user: User, slug: str, accept: bool) -> NetworkInvitation
                 inviter_email = invitation.invited_by.email
                 subject = f"Invitation {verb}e : {invitation.network.name}"
                 body = (
-                    f"Bonjour {invitation.invited_by.get_username},\n\n"
-                    f"{user.get_username} ({user.email}) a {verb} votre invitation à gérer "
+                    f"Bonjour {invitation.invited_by.get_username()},\n\n"
+                    f"{user.get_username()} ({user.email}) a {verb} votre invitation à gérer "
                     f"le réseau « {invitation.network.name} ».\n\nL'équipe Djanto wifi"
                 )
                 db_transaction.on_commit(lambda: _email(subject, body, inviter_email))
