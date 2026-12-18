@@ -4,10 +4,42 @@
 
 api.djantowifi.com {
     encode zstd gzip
+
+    # ---------------- En-têtes de sécurité (toutes les réponses) ---------------- #
+    header {
+        # Force HTTPS pendant 1 an, sous-domaines compris
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        # Désactive les fonctions du navigateur dont une API n'a pas besoin
+        Permissions-Policy "accelerometer=(), autoplay=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), sync-xhr=(), usb=(), xr-spatial-tracking=()"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Cross-Origin-Opener-Policy "same-origin"
+        Cross-Origin-Resource-Policy "same-site"
+        X-Permitted-Cross-Domain-Policies "none"
+        # Ne pas révéler le serveur utilisé
+        -Server
+        -Via
+        -X-Powered-By
+    }
+
+    # CSP stricte pour l'API (JSON) : rien ne peut être chargé ni exécuté
+    @api not path /api/docs* /admin* /static/*
+    header @api Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+    # Swagger (/api/docs) : charge swagger-ui depuis jsDelivr et a un script inline
+    @docs path /api/docs*
+    header @docs Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://django-ninja.dev https://cdn.jsdelivr.net; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+
+    # Admin Django et fichiers statiques
+    @admin path /admin* /static/*
+    header @admin Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+
     # Utilise 'web' (le nom du service) au lieu de 'django' (le container_name)
     reverse_proxy web:8000 {
         header_up X-Forwarded-Proto https
         header_up X-Real-IP {remote_host}
+        # Supprime l'en-tête Server renvoyé par uvicorn
+        header_down -Server
     }
 }
-
