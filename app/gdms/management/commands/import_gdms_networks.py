@@ -54,8 +54,8 @@ class Command(BaseCommand):
                 "network_id": networkId,
                 "site_id": ssidId,
                 "configuration_paid":True,
-                'subscription_at': timezone.now(),
-                "subscription_expire_at": timezone.now() + timedelta(days=5)
+                'subscription_at': timezone.now().date(),
+                "subscription_expire_at": timezone.now() + timedelta(days=31)
             }
 
             devices = data.get("devices")

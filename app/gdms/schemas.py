@@ -123,7 +123,7 @@ class NetworkRetrieveSchemas(Schema):
     commission_rate: Decimal
     wallet_balance: Decimal
     admin_blocked: bool
-    subscription_at: str | None = None
+    subscription_at: date | None = None
     subscription_expire_at: date | None = None
     subscription: bool
     days_remaining: int

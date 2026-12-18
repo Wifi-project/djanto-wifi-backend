@@ -212,7 +212,7 @@ async def subscrition_abonnement_service(data: dict, network: Network):
         transaction.transaction_id = response.get("transactionId")
         await transaction.asave(update_fields=['transaction_id'])
 
-        network.subscription_at = timezone.now()
+        network.subscription_at = timezone.now().date()
         network.subscription_expire_at = timezone.now() + timedelta(days=transaction.category.days)
         await network.asave(update_fields=["subscription_expire_at"])
     
@@ -288,7 +288,7 @@ async def init_configuration(data:dict, network_data:dict,user):
         from app.gdms.services import create_network_service
         network = await create_network_service(data=network_data,user=user)
         if network:
-            network.subscription_at = timezone.now()
+            network.subscription_at = timezone.now().date()
             network.configuration_paid = True
             network.subscription_expire_at = timezone.now() + timedelta(days=30)
             await network.asave(update_fields=["subscription_expire_at","configuration_paid"])
@@ -315,7 +315,7 @@ def return_url_config_service(transaction:Transaction):
     network =  async_to_sync(create_network_service)(data=data,user=transaction.user)
 
     if network:
-        network.subscription_at = timezone.now()
+        network.subscription_at = timezone.now().date()
         network.configuration_paid = True
         network.subscription_expire_at = timezone.now() + timedelta(days=30)
         network.save(update_fields=["subscription_expire_at","configuration_paid"])
@@ -335,7 +335,7 @@ def return_url_config_service(transaction:Transaction):
 def return_url_subscription_service(network:Network, transaction:Transaction):
     """Callback après paiement"""
 
-    network.subscription_at = timezone.now()
+    network.subscription_at = timezone.now().date()
     network.subscription_expire_at = timezone.now() + timedelta(days=transaction.category.days)
     network.save(update_fields=["subscription_expire_at"])
 
