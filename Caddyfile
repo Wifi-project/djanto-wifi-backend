@@ -1,45 +1,91 @@
+# =============================================================================
+#  Caddyfile : reverse proxy HTTPS devant l'API Django (service "web").
+#  Caddy obtient et renouvelle tout seul le certificat HTTPS (Let's Encrypt),
+#  redirige HTTP -> HTTPS, et ajoute les en-têtes de sécurité ci-dessous.
+#  Après une modification : sh deploy/update_caddy.sh
+# =============================================================================
+
+# ---- Options globales ----
 {
+    # Adresse utilisée par Let's Encrypt pour prévenir en cas de problème de certificat
     email dounoh0@gmail.com
 }
 
+# ---- Site : tout ce qui arrive sur api.djantowifi.com ----
 api.djantowifi.com {
+
+    # Compresse les réponses (zstd si le navigateur le supporte, sinon gzip)
     encode zstd gzip
 
-    # ---------------- En-têtes de sécurité (toutes les réponses) ---------------- #
+    # -------------------------------------------------------------------------
+    #  En-têtes de sécurité ajoutés à TOUTES les réponses
+    # -------------------------------------------------------------------------
     header {
-        # Force HTTPS pendant 1 an, sous-domaines compris
+        # HSTS : le navigateur n'utilisera plus que HTTPS pendant 1 an (31536000 s).
+        #   includeSubDomains : s'applique aussi à tous les sous-domaines.
+        #   preload : permet l'inscription dans la liste HSTS intégrée aux navigateurs.
+        #   (retirez includeSubDomains/preload si un sous-domaine est encore en HTTP)
         Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
-        # Désactive les fonctions du navigateur dont une API n'a pas besoin
+
+        # Permissions-Policy : interdit aux pages l'accès aux fonctions du navigateur
+        # (caméra, micro, géolocalisation, paiement, USB...). "()" = interdit pour tous.
         Permissions-Policy "accelerometer=(), autoplay=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), sync-xhr=(), usb=(), xr-spatial-tracking=()"
+
+        # Empêche le navigateur de deviner le type d'un fichier (ex. exécuter du texte comme du JS)
         X-Content-Type-Options "nosniff"
+
+        # Interdit d'afficher le site dans une <iframe> (protection contre le clickjacking)
         X-Frame-Options "DENY"
+
+        # Quand on suit un lien vers un autre site, n'envoie que le domaine (pas l'URL complète)
         Referrer-Policy "strict-origin-when-cross-origin"
+
+        # Isole la page des fenêtres ouvertes par d'autres sites (window.opener)
         Cross-Origin-Opener-Policy "same-origin"
+
+        # Seuls les sites de djantowifi.com peuvent intégrer les réponses (images, scripts...)
         Cross-Origin-Resource-Policy "same-site"
+
+        # Interdit à Flash / Adobe PDF de charger des données depuis ce domaine
         X-Permitted-Cross-Domain-Policies "none"
-        # Ne pas révéler le serveur utilisé
+
+        # Cache les logiciels utilisés (uvicorn, Caddy...) pour ne pas aider un attaquant
         -Server
         -Via
         -X-Powered-By
     }
 
-    # CSP stricte pour l'API (JSON) : rien ne peut être chargé ni exécuté
+    # -------------------------------------------------------------------------
+    #  Content-Security-Policy (CSP) : dit au navigateur ce qu'une page a le droit
+    #  de charger et d'exécuter. Une règle différente selon la partie du site.
+    # -------------------------------------------------------------------------
+
+    # 1) API (tout sauf la doc, l'admin et les fichiers statiques) : ne renvoie que du JSON,
+    #    donc on interdit tout ('none') : aucun script, style, image, iframe ni formulaire.
     @api not path /api/docs* /admin* /static/*
     header @api Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
-    # Swagger (/api/docs) : charge swagger-ui depuis jsDelivr et a un script inline
+    # 2) Documentation Swagger (/api/docs) : la page charge swagger-ui depuis cdn.jsdelivr.net,
+    #    son logo depuis django-ninja.dev, et contient un petit script inline ('unsafe-inline').
+    #    connect-src 'self' : les appels "Try it out" ne peuvent viser que cette API.
     @docs path /api/docs*
     header @docs Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://django-ninja.dev https://cdn.jsdelivr.net; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
-    # Admin Django et fichiers statiques
+    # 3) Admin Django (/admin) et fichiers statiques (/static) : tout vient du site lui-même ('self').
+    #    Les styles inline de l'admin sont autorisés ; les images data: servent aux icônes.
     @admin path /admin* /static/*
     header @admin Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
-    # Utilise 'web' (le nom du service) au lieu de 'django' (le container_name)
+    # -------------------------------------------------------------------------
+    #  Reverse proxy : transmet les requêtes à Django (uvicorn) sur le port 8000
+    # -------------------------------------------------------------------------
+    # 'web' est le nom du service dans compose.prod.yml (pas le container_name 'django')
     reverse_proxy web:8000 {
+        # Indique à Django que le client est en HTTPS (Caddy -> Django est en HTTP interne)
         header_up X-Forwarded-Proto https
+        # Transmet la vraie IP du client (sinon Django ne verrait que l'IP de Caddy)
         header_up X-Real-IP {remote_host}
-        # Supprime l'en-tête Server renvoyé par uvicorn
+        # Retire l'en-tête "Server: uvicorn" renvoyé par Django avant de répondre au client
         header_down -Server
     }
 }
