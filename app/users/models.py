@@ -24,8 +24,8 @@ class User(AbstractBaseUser,PermissionsMixin,Base):
     username = None
     user_type = models.CharField(max_length=20, default=OWNERMICROTIK, choices=users_choices)
     is_active = models.BooleanField(default=True)
-    is_superuser = models.BooleanField(default=True)
-    is_staff = models.BooleanField(default=True)
+    is_superuser = models.BooleanField(default=False)   # jamais superuser par accident (create, admin, fixture)
+    is_staff = models.BooleanField(default=False)
     date_joined = models.DateTimeField(default=timezone.now)
 
     USERNAME_FIELD = "email"

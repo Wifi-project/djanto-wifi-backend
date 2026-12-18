@@ -10,9 +10,11 @@ from app.users.models import User
 
 
 class WithdrawalStatus(models.TextChoices):
-    PROCESSING = "processing", "Paiement en cours"
+    PENDING = "pending", "En attente"                       
+    PROCESSING = "processing", "Pris en charge"             
     COMPLETED = "completed", "Payé"
     FAILED = "failed", "Échoué (montant restitué)"
+    CANCELLED = "cancelled", "Annulé par le demandeur (montant restitué)"
 
 
 def generate_reference():
@@ -37,12 +39,17 @@ class Withdrawal(Base):
     net_amount = models.DecimalField(max_digits=12, decimal_places=2, help_text="Montant envoyé au gérant")
     phone_number = models.CharField(max_length=20)
     provider = models.CharField(max_length=50)
-    status = models.CharField(max_length=20, choices=WithdrawalStatus, default=WithdrawalStatus.PROCESSING)
+    status = models.CharField(max_length=20, choices=WithdrawalStatus, default=WithdrawalStatus.PENDING)
     idempotency_key = models.CharField(max_length=100)
     payout_id = models.CharField(max_length=250, null=True, blank=True, unique=True)
     failure_reason = models.CharField(max_length=500, null=True, blank=True)
     requested_at = models.DateTimeField(default=timezone.now)
     completed_at = models.DateTimeField(null=True, blank=True)
+    # Admin qui a accepté ou refusé le retrait. Vide tant que le retrait est en attente
+    # (obligatoire, il ferait échouer la création du retrait dans request_withdrawal).
+    approve_by = models.ForeignKey(
+        User, related_name="approved_withdrawals", on_delete=models.PROTECT, null=True, blank=True
+    )
 
     class Meta:
         ordering = ["-requested_at"]

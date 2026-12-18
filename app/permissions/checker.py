@@ -159,7 +159,13 @@ class PermissionsChecker(HttpBearer):
         owner: bool = False,
         has_subscription: bool = False,
     ):
-        self.permissions = permissions if permissions is not None else []
+        # Une permission seule (str / PermissionsEnum) au lieu d'une liste serait parcourue
+        # caractère par caractère : la route deviendrait réservée au superuser sans erreur visible.
+        if permissions is not None and not isinstance(permissions, (list, tuple, set)):
+            raise TypeError(
+                "PermissionsChecker attend une liste : PermissionsChecker(permissions=[PermissionsEnum.X])"
+            )
+        self.permissions = list(permissions) if permissions is not None else []
         self.owner = owner
         self.has_subscription = has_subscription
         super().__init__()

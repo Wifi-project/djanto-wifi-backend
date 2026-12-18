@@ -27,6 +27,18 @@ class HmacGen:
 
         return True
 
+    @staticmethod
+    def verify_webhook_signature(secret_key: str, raw_body: bytes, signature_header: str) -> bool:
+        version, sep, received = signature_header.partition(":")
+        if not sep or version != "v1":
+            return False  
+        if not secret_key:
+            return False   
+
+        expected = hmac.new(secret_key.encode(), raw_body, hashlib.sha256).hexdigest()
+
+        return hmac.compare_digest(expected, received.strip().lower())
+
 class DjomyClient(BaseService):
 
     def __init__(self):
@@ -111,14 +123,10 @@ class DjomyClient(BaseService):
             'X-API-KEY': signature
         }
 
-        print(payload)
-
         response = await post_data(url=url,payload=payload,headers=headers)
 
         if response.get('status'):
             message = response.get('message')
-            print("🚨🚨🚨🚨🚨🚨")
-            print(message)
             data = message.get('data')
             if data:
                 return data
@@ -211,11 +219,12 @@ class DjomyClient(BaseService):
         return None
 
 
-    async def webhook_signature_check(self,received_signature:str,):
-        return await HmacGen.hmac_compare(
-            self.secret_key,
-            self.api_key,
-            signature=received_signature
+    def webhook_signature_check(self, raw_body: bytes, signature_header: str) -> bool:
+        return HmacGen.verify_webhook_signature(
+            secret_key=self.secret_key,
+            raw_body=raw_body,
+            signature_header=signature_header,
         )
 
 
+djomy_client = DjomyClient()

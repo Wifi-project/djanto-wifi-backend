@@ -28,7 +28,7 @@ import dj_database_url
 SECRET_KEY = os.getenv('SECRET_KEY','django-insecure-)1!&hv#s9-7v=vy#mmbq05e774$sc^+9y&4p4-&&e@&$3m+0je')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv('DEBUG',True)
+DEBUG = os.getenv('DEBUG')
 
 ALLOWED_HOSTS = ["*"]
 # ALLOWED_HOSTS = ["https://dounoh0.pythonanywhere.com","dounoh0.pythonanywhere.com"]  
@@ -182,8 +182,8 @@ STATIC_URL = 'static/'
 NINJA_SIMPLE_JWT = {
     "USE_STATELESS_AUTH": True, 
     
-    "JWT_ACCESS_TOKEN_LIFETIME": timedelta(days=1), 
-    "JWT_REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "JWT_ACCESS_TOKEN_LIFETIME": timedelta(minutes=30), 
+    "JWT_REFRESH_TOKEN_LIFETIME": timedelta(days=1),
     # "JWT_PRIVATE_KEY": os.environ.get("JWT_PRIVATE_KEY"),
     # "JWT_PUBLIC_KEY": os.environ.get("JWT_PUBLIC_KEY"),
 }
@@ -234,8 +234,8 @@ EMAIL_PORT = 587
 EMAIL_USE_TLS = True
 EMAIL_USE_SSL = False
 
-EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER',"dounoh0@gmail.com")
-EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD',"jpnb zwlk tonk xqms")
+EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER',)
+EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD',)
 DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', "Djantowifi <dounoh0@gmail.com>")
 EMAIL_TIMEOUT = 10
 

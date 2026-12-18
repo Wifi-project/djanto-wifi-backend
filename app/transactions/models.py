@@ -47,6 +47,10 @@ class Transaction(Base):
         max_length=20, 
         null=True, blank=True
         )
+    payerIdentifier = models.CharField(
+        max_length=20, 
+        null=True, blank=True
+        )
     amount = models.DecimalField(
         max_digits=10, 
         decimal_places=2
@@ -91,8 +95,7 @@ class Transaction(Base):
         choices=TransactionStatus,
         default=TransactionStatus.PENDING
         )
-    # Achat de voucher : taux de commission du réseau et commission de la plateforme,
-    # figés au moment où le paiement est confirmé.
+    fees = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     commission_rate = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     commission_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
 

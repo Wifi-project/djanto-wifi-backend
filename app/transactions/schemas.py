@@ -1,9 +1,8 @@
-from ninja import Schema
+from ninja.schema import Schema
 from typing import Optional
 from datetime import datetime,date
 from decimal import Decimal
 from typing import Optional
-from ninja import Schema
 
 class PaymentMethodIn(Schema):
     name: str
@@ -107,7 +106,7 @@ from pydantic import BaseModel, Field
 from datetime import datetime
 
 # --- 1. Données internes pour les paiements ---
-class PaymentData(BaseModel):
+class PaymentData(Schema):
     transactionId: str
     status: str
     paidAmount: int
@@ -120,7 +119,7 @@ class PaymentData(BaseModel):
     createdAt: datetime
 
 # --- 2. Données internes pour les transferts (Payouts) ---
-class PayoutData(BaseModel):
+class PayoutData(Schema):
     payoutId: str
     reference: str
     orderReference: Optional[str] = None
@@ -134,24 +133,35 @@ class PayoutData(BaseModel):
     providerReference: Optional[str] = None
     createdAt: datetime
 
-# --- 3. Conteneur "data" flexible (V2) ---
-# En V2, soit "payment" est présent, soit "payout" est présent (jamais les deux en même temps)
-class WebhookDataContainer(BaseModel):
+
+class DataSchemas(Schema):
+    transactionId: str
+    status: str
+    paidAmount: int | None = None
+    receivedAmount: int | None = None
+    fees: int | None = None
+    paymentMethod: str | None = None
+    merchantPaymentReference: str | None = None
+    payerIdentifier: str | None = None
+    currency: str | None = None
+    createdAt: datetime | None = None
+
+    
+class WebhookDataContainer(Schema):
     payment: Optional[PaymentData] = None
     payout: Optional[PayoutData] = None
 
-# --- 4. Le Payload Global du Webhook ---
-class WebhookPayload(BaseModel):
+class WebhookPayload(Schema):
     message: str
     eventType: str
     eventId: str
-    data: WebhookDataContainer
+    data: DataSchemas
     paymentLinkReference: Optional[str] = None
     timestamp: datetime
     metadata: Optional[Dict[str, Any]] = None
 
 
 
-class ResponseSchemas(BaseModel):
+class ResponseSchemas(Schema):
     status: str
     message: str

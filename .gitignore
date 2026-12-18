@@ -2,3 +2,12 @@
 .env
 __pycache__
 db.sqlite3
+jwt-signing*
+
+# Secrets et données personnelles : ne jamais commiter
+*.pem
+*.key
+keys/
+.env.*
+!exemple.env
+migration_*.py

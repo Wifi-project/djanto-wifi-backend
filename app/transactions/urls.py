@@ -37,23 +37,39 @@ from app.transactions.schemas import (
 transactions = Router(tags=["Payment Methods"])
 
 
-@transactions.get("/method/", response=List[PaymentMethodOut])
+@transactions.get(
+        "/method/", 
+        response=List[PaymentMethodOut],
+        auth=None,
+        )
 def list_payment_methods(request):
     return PaymentMethod.objects.filter(is_active=True)
 
 
-@transactions.post("/method/", response={201: PaymentMethodOut})
+@transactions.post(
+        "/method/", 
+        response={201: PaymentMethodOut},
+        auth=PermissionsChecker(permissions=[PermissionsEnum.PAYMENT_METHOD_CREATE]),
+        )
 def create_payment_method(request, payload: PaymentMethodIn):
     obj = PaymentMethod.objects.create(**payload.model_dump())
     return 201, obj
 
 
-@transactions.get("/method/{slug}", response=PaymentMethodOut)
+@transactions.get(
+        "/method/{slug}", 
+        response=PaymentMethodOut,
+        auth=PermissionsChecker(permissions=[PermissionsEnum.PAYMENT_METHOD_READ]),
+        )
 def get_payment_method(request, slug: str):
     return get_object_or_404(PaymentMethod, slug=slug)
 
 
-@transactions.patch("/method/{slug}", response=PaymentMethodOut)
+@transactions.patch(
+        "/method/{slug}", 
+        response=PaymentMethodOut,
+        auth=PermissionsChecker(permissions=[PermissionsEnum.PAYMENT_METHOD_UPDATE]),
+        )
 def update_payment_method(request, slug: str, payload: PaymentMethodUpdate):
     obj = get_object_or_404(PaymentMethod, slug=slug)
     for attr, value in payload.model_dump(exclude_unset=True).items():
@@ -63,7 +79,11 @@ def update_payment_method(request, slug: str, payload: PaymentMethodUpdate):
 
 
 # ── DELETE ───────────────────────────────────────────────────────────────────
-@transactions.delete("/method/{slug}", response={204: None})
+@transactions.delete(
+        "/method/{slug}", 
+        response={204: None},
+        auth=PermissionsChecker(permissions=[PermissionsEnum.PAYMENT_METHOD_DELETE]),
+        )
 def delete_payment_method(request, slug: str):
     obj = get_object_or_404(PaymentMethod, slug=slug)
     obj.delete()
@@ -80,6 +100,7 @@ def delete_payment_method(request, slug: str):
     response=TransactionListOut,
     tags=['Logs transaction'],
     description="Liste paginée de toutes les transactions de la plateforme.",
+    auth=PermissionsChecker(permissions=[PermissionsEnum.TRANSACTION_READ_ALL]),
 )
 def list_transactions(
     request,
@@ -103,6 +124,7 @@ def list_transactions(
     tags=['Logs transaction'],
     response=TransactionOut,
     description="Détail d'une transaction.",
+    auth=PermissionsChecker(permissions=[PermissionsEnum.TRANSACTION_READ]),
 )
 def retrieve_transaction(request, slug: str):
     transaction = get_object_or_404(
@@ -184,16 +206,19 @@ def log_transaction(
 
 
 @transactions.post(
-        "/webhook/transactions",
+        "/webhook/",
         tags=["webhook"],
-        # response=ResponseSchemas,
-        description="Le webhook pour le changement des status des transactions"
+        description="Le webhook pour le changement des status des transactions",
+        response=ResponseSchemas
         )
-def transaction_webhook(request: HttpRequest,data: WebhookPayload):
-    
+def transaction_webhook(request: HttpRequest, data: WebhookPayload):
+
     signature_header = request.headers.get("X-Webhook-Signature")
     if not signature_header:
         return HttpResponse("Signature manquante", status=400)
 
-    return handle_transaction_webhook(signature_header=signature_header, data=data.model_dump())
-    
+    return handle_transaction_webhook(
+        signature_header=signature_header,
+        raw_body=request.body,          
+        data=data.model_dump(mode="json"),
+    )

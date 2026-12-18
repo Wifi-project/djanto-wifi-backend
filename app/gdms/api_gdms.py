@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 import time
 import os
 import weakref
@@ -10,6 +11,8 @@ from app.api_extern.baseService import BaseService
 from app.utils.get_api import post_data, get_data, StatusRequest
 from django.utils import timezone
 from datetime import timedelta, datetime
+
+logger = logging.getLogger(__name__)
 
 # Marge de sécurité avant l'expiration annoncée par GWN (expires_in, en secondes).
 TOKEN_EXPIRY_MARGIN_SECONDS = 300
@@ -24,6 +27,7 @@ class GdmsService(BaseService):
         self.app_id = os.getenv('APP_ID')
         self.admin_user_id = int(os.getenv("ADMIN_USER_ID"))
         self.organization_id = int(os.getenv("ORGANIZATION_ID"))
+        self.template_network_id = int(os.getenv("TEMPLATE_NETWORK_ID"))
 
         self._token: str | None = None
         self._token_expires_at: float = 0.0
@@ -55,12 +59,14 @@ class GdmsService(BaseService):
             "ssid_create": "/oapi/v1.0.0/ssid/create",
             "ssid_list": "/oapi/v1.0.0/ssid/list",
             "ssid_update": "/oapi/v1.0.0/ssid/update",
+            "ssid_configuration": "/oapi/v1.0.0/ssid/configuration",
             "ssid_delete": "/oapi/v1.0.0/ssid/delete",
             "client_list": "/oapi/v1.0.0/client/list",
             "client_retrieve": "/oapi/v1.0.0/client/info",
             "client_block": "/oapi/v1.0.0/client/block",
             "client_online": "/oapi/v1.0.0/portal/monitor/list",
             "client_kick": "/oapi/v1.0.0/portal/kick",
+            "client_pass": "/oapi/v1.0.0/portal/pass",
             "voucher_group_list": "/oapi/v1.0.0/voucher/list",
             "voucher_in_group": "/oapi/v1.0.0/voucher/vouchers/list",
             "voucher_renew": "/oapi/v1.0.0/voucher/vouchers/renew",
@@ -116,6 +122,17 @@ class GdmsService(BaseService):
                 40004: "longueur du client erronée, 0-64",
                 50003: "échec de l'authentification",
                 19001: "horodatage invalide",
+            },
+            'portal': {
+                23001: "auth_type trop long (64 caractères max)",
+                70006: "le SSID n'existe pas !",
+                70005: "le SSID n'a pas d'autorité",
+                30030: "le point d'accès n'est rattaché à aucune entreprise",
+                30008: "le point d'accès n'existe pas",
+                19005: "paramètres manquants",
+                50007: "adresse MAC invalide",
+                50005: "paramètre invalide",
+                20010: "le réseau n'a pas d'autorité",
             },
             'voucher': {
                 50005: "paramètre invalide",
@@ -247,8 +264,14 @@ class GdmsService(BaseService):
         )
 
         headers = {"Content-Type": "application/json;charset=UTF-8"}
-        print('(((((((((payload)))))))))')
-        print(payload)
+        # Jamais le payload ni l'URL complète : ils contiennent les codes de vouchers
+        # (`passwords`) et l'access_token. On ne journalise qu'un résumé.
+        logger.debug(
+            "GWN %s -> %s (champs : %s, codes : %s)",
+            action, url,
+            sorted(payload) if isinstance(payload, dict) else type(payload).__name__,
+            len(payload.get("passwords") or []) if isinstance(payload, dict) else 0,
+        )
 
         json_payload = (
             json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
@@ -264,9 +287,8 @@ class GdmsService(BaseService):
                 return await self.send_request(url=url, payload=payload, action=action, _retry=False)
             return self.response(data=f'{response}', status=False)
 
-        print('((((((((()))))))))')
-        print(response)
         msg = response.get("message") or {}
+        logger.debug("GWN %s <- retCode %s", action, msg.get("retCode") if isinstance(msg, dict) else None)
         if msg:
             r_code = msg.get("retCode")
             if r_code == 0:
@@ -294,6 +316,7 @@ class GdmsService(BaseService):
             "timezone": "Etc/GMT",
             "networkAdministrators": [int(admin_user_id)],
             "organizationId": int(organization_id),
+            "cloneNetworkId": self.template_network_id,
         }
 
         res = await self.send_request(url=url, payload=payload,action='network')
@@ -418,36 +441,25 @@ class GdmsService(BaseService):
         """
         url = self.urls(url="ssid_create")
 
-        # if not portal_id:
-        #     portals = await self.list_portals(network_id)
-        #     result = (portals.get("data") or {}).get("result") or [] if portals.get("status") else []
-        #     if not result:
-        #         return self.response(data="Aucun portail captif trouvé pour ce réseau : SSID non créé.", status=False)
-        #     portal_id = result[0]["id"]
-
-        # payload = {
-        #     "networkId": network_id,
-        #     "ssidSsid": ssid_name,
-        #     "ssidSecurityType": 0,
-        #     "ssidPortalEnable": 1,
-        #     "ssidPortalPolicy": int(50557),
-        #     "scheduleId": 0,
-        # }
+        if not portal_id:
+            portals = await self.list_portals(network_id)
+            result = ((portals.get("data") or {}).get("result") or []) if portals.get("status") else []
+            if not result:
+                return self.response(data="Aucun portail captif trouvé pour ce réseau : SSID non créé.", status=False)
+            portal_id = result[0]["id"]
 
         payload = {
             "networkId": network_id,
             "ssidSsid": ssid_name,
             "bindMacs": [],
             "ssidSecurityType": 0,          # 0 = Open
-            "ssidPortalEnable": 1,          # 1 = Portail captif actif
-            "ssidPortalPolicy": None,      # Politique "Djanto WiFi"
+            "ssidPortalEnable": 1,          # 1 = Portail captif actif (obligatoire)
+            "ssidPortalPolicy": int(portal_id),
             "scheduleId": 0,                # Toujours actif
             "ssidMacFiltering": 0,
             "ssidMaclistWhites": [],
             "ssidMaclistBlacks": [],
         }
-        print("((((((((((((()))))))))))))")
-        print(payload)
         response = await self.send_request(url=url, payload=payload,action="ssid")
         return response
 
@@ -464,6 +476,67 @@ class GdmsService(BaseService):
     
         response_data = await self.send_request(url=url, payload=payload, action="ssid")
         return response_data
+
+
+    async def get_ssid_configuration(self, ssid_id: int) -> dict:
+        """Configuration complète d'un SSID (nom, sécurité, ssidPortalEnable, ssidPortalPolicy...)."""
+        return await self.send_request(url=self.urls(url="ssid_configuration"), payload={"id": ssid_id}, action="ssid")
+
+
+    async def setup_cloned_network_ssid(
+        self,
+        network_id: int,
+        ssid_name: str,
+        portal_name: str = "TEMPLATE_PORTAIL_POLICIE",
+    ) -> dict:
+        """
+        Après un clone (create_network avec cloneNetworkId) : renomme l'unique SSID du réseau,
+        le passe en ouvert et active le portail captif recopié par le clone.
+
+        Pourquoi une seconde requête : network/create n'accepte aucun champ SSID et ne renvoie que {"id"}.
+        Le clone recopie le SSID du modèle tel quel (même nom, même sécurité, portail tel qu'il est sur le modèle).
+        Le portail est aussi recopié, mais avec un NOUVEL id : on le relit avec list_portals.
+
+        Succès : data = {"ssid_id": ..., "portal_id": ...}.
+        """
+        # 1. Le SSID cloné : un seul, celui du modèle. Petite relance si GWN n'a pas fini le clone.
+        ssid = None
+        for _ in range(3):
+            res = await self.list_network_ssids(network_id, page_size=10)
+            items = ((res.get("data") or {}).get("result") or []) if res.get("status") else []
+            if items:
+                ssid = items[0]
+                break
+            await asyncio.sleep(1)
+        if not ssid:
+            return self.response(data="Aucun SSID trouvé sur le réseau cloné.", status=False)
+
+        # 2. Le portail recopié par le clone (id différent pour chaque réseau).
+        res = await self.list_portals(network_id)
+        portals = ((res.get("data") or {}).get("result") or []) if res.get("status") else []
+        portal = next((p for p in portals if p.get("name") == portal_name), portals[0] if portals else None)
+        if not portal:
+            # Sans portail, un SSID ouvert donnerait un accès gratuit : on ne touche à rien.
+            return self.response(data="Aucun portail captif sur le réseau cloné : SSID non modifié.", status=False)
+
+        # 3. Une seule mise à jour : nom + réseau ouvert + portail captif.
+        # ssidRemark, ssidWpaKey et bindMacs sont exigés par GWN (sinon : 70034 "ssid remark format error").
+        payload = {
+            "id": ssid["id"],
+            "networkId": network_id,
+            "ssidSsid": ssid_name,
+            "ssidRemark": "",
+            "ssidEnable": 1,
+            "ssidEncryption": 4,                    # 4 = OPEN : l'accès est contrôlé par le portail
+            "ssidWpaKey": "",
+            "bindMacs": [],
+            "ssidPortalEnable": "1",                # chaînes, comme l'indique la doc GWN
+            "ssidPortalPolicy": str(portal["id"]),
+        }
+        res = await self.send_request(url=self.urls(url="ssid_update"), payload=payload, action="ssid")
+        if res.get("status"):
+            res["data"] = {"ssid_id": ssid["id"], "portal_id": portal["id"]}
+        return res
 
 
     async def delete_ssid(self, ssid_id: int) -> dict:
@@ -653,6 +726,40 @@ class GdmsService(BaseService):
         return response
 
 
+    async def pass_guest(
+        self,
+        ap_mac: str,
+        client_mac: str,
+        ssid_name: str,
+        auth_type: str = "",
+        start_use_time: int | None = None,
+        end_use_time: int | None = None,
+    ) -> dict:
+        """
+        Autorise un client sur le portail captif sans voucher (POST /portal/pass).
+
+        - ap_mac / client_mac : MAC de la borne et du client, avec ou sans « : », casse libre.
+        - ssid_name : nom exact du SSID sur GWN (pas le nom du réseau en base).
+        - auth_type : libellé libre (0-64 caractères), ex. « djanto ».
+        - start_use_time / end_use_time : timestamps en millisecondes (13 chiffres).
+          None => champ vide, GWN applique alors sa valeur par défaut.
+        """
+        if len(auth_type) > 64:
+            return self.response(data="auth_type trop long (64 caractères max)", status=False, code=23001)
+
+        url = self.urls(url="client_pass")
+        payload = {
+            "mac": ap_mac,
+            "client_mac": client_mac,
+            "ssid_name": ssid_name,
+            "auth_type": auth_type,
+            "start_use_time": str(start_use_time) if start_use_time is not None else "",
+            "end_use_time": str(end_use_time) if end_use_time is not None else "",
+        }
+
+        return await self.send_request(url=url, payload=payload, action="portal")
+
+
     # ============================================================
     # 5. VOUCHERS
     # ============================================================
@@ -697,11 +804,14 @@ class GdmsService(BaseService):
         max_devices: int = 1,
         expiration_days: int = 30,
         length: int = 8,
-        voucher_format: int = 0,
+        voucher_format: int = 2,
+        codes: list = []
     ) -> dict:
         url = self.urls(url="voucher_create")
+
         if effect_duration_map is None:
             effect_duration_map = {'d': 0, 'h': 0, 'm': 30}
+
         payload = {
             "networkId": network_id,
             "name": name,
@@ -711,10 +821,11 @@ class GdmsService(BaseService):
             "deviceNum": max_devices,
             "expiration": expiration_days,
             "effectDurationMap": effect_duration_map,
+            "voucherType": 1,
+            "passwords": codes,
             "voucherLength": length,
             "voucherFormat": voucher_format,
             "usageLimitType": 0,
-            "voucherType": 0,
         }
         return await self.send_request(url=url, payload=payload,action="voucher")
 

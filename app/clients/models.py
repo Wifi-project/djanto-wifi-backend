@@ -1,6 +1,6 @@
 from django.db import models
 from app.commone.models import Base
-from app.gdms.models import Network
+from app.gdms.models import Network,Profil
 from app.transactions.models import Transaction
 class Status(models.TextChoices):
     DISABLE = "disable", "Desactiver"
@@ -11,16 +11,28 @@ class Client(Base):
     SYSTEME = "systeme"
     OWNER = "owner"
 
+    BUY = "buy"
+    CREATE = "create"
+    VALIDE = "valide"
+
     generate_choice = (
         (SYSTEME,"generer par le systeme",),
         (OWNER, "generer par le owner",),
     )
 
+    status_choice = (
+        (BUY, 'Ticket Acheter',),
+        (CREATE, 'Ticket Nouvellement cree',),
+        (VALIDE, 'Ticket valide')
+    )
+
     phone_number = models.CharField(max_length=10, null=True,blank=True)
-    code_username = models.CharField(max_length=50, null=False,blank=False)
-    code_password = models.CharField(max_length=50, null=False,blank=False)
+    code_username = models.CharField(max_length=50, null=True,blank=True)
+    code_password = models.CharField(max_length=50, null=True,blank=True)
+    code = models.CharField(unique=True, max_length=50, null=True,blank=False)
     limit_uptime = models.CharField(max_length=50)
     profil_name = models.CharField(max_length=50)
+    profil = models.ForeignKey(Profil,on_delete=models.PROTECT)
     amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     network = models.ForeignKey(
         Network, 
@@ -38,6 +50,7 @@ class Client(Base):
     generate = models.CharField(max_length=20, choices=generate_choice, default=SYSTEME)
     sms_send= models.BooleanField(default=False)
     buy = models.BooleanField(default=False)
+    status = models.CharField(choices=status_choice, default=CREATE)
 
     def __str__(self):
         return self.code_username

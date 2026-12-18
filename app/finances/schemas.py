@@ -29,10 +29,30 @@ class WithdrawalOut(Schema):
     requested_at: datetime
     completed_at: datetime | None = None
     user_name: str
+    network_slug: str
+    network_name: str
+    processed_by: str | None = None
 
     @staticmethod
     def resolve_user_name(obj):
         return obj.user.get_username
+
+    @staticmethod
+    def resolve_network_slug(obj):
+        return obj.network.slug
+
+    @staticmethod
+    def resolve_network_name(obj):
+        return obj.network.name
+
+    @staticmethod
+    def resolve_processed_by(obj):
+        """Admin qui a pris en charge, accepté ou refusé le retrait."""
+        return obj.approve_by.get_username if obj.approve_by_id else None
+
+
+class WithdrawalRejectIn(Schema):
+    reason: str = Field(..., min_length=5, max_length=450, description="Motif du refus, envoyé au demandeur par email")
 
 
 class WithdrawalListOut(Schema):

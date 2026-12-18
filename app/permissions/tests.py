@@ -260,3 +260,24 @@ class MyNetworkPermissionsTests(JwtKeysMixin, TestCase):
         self.user.save()
         NetworkOwner.objects.create(network=self.network, user=self.user)
         self.assertEqual(len(self.call(self.network)["permissions"]), 3)
+
+
+class PermissionsCheckerArgumentTests(TestCase):
+    def test_single_permission_without_list_is_refused(self):
+        with self.assertRaises(TypeError):
+            PermissionsChecker(PermissionsEnum.PERMISSION_CREATE)
+        with self.assertRaises(TypeError):
+            PermissionsChecker(permissions="users:read")
+        self.assertEqual(PermissionsChecker(permissions=[PermissionsEnum.USER_READ]).permissions, [PermissionsEnum.USER_READ])
+
+
+class AdminRedeliverPermissionTests(JwtKeysMixin, TestCase):
+    def test_owner_with_deposit_retry_cannot_use_admin_redeliver(self):
+        owner = User.objects.create_user(email="o@test.com", password="x", first_name="A", last_name="B",
+                                         phone_number="620000000")
+        group = PermissionGroup.objects.create(name="g")
+        group.permissions.add(Permissions.objects.create(code=PermissionsEnum.DEPOSIT_RETRY.value, name="r"))
+        group.users.add(owner)
+        token = get_access_token_for_user(owner)[0]
+        r = self.client.post("/api/dashboard/admin/failures/inconnu/redeliver", HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.assertEqual(r.status_code, 403)

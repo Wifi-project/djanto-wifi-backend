@@ -99,8 +99,16 @@ def user_retrieve(request, slug:str)-> UserRetrieveScheama:
 
 @user_router.post(
         '/profile/users/', 
-        # auth=PermissionsChecker(permissions=[PermissionsEnum.USER_CREATE]),
-        response=UserOutSchema)
+        auth=PermissionsChecker(permissions=[PermissionsEnum.USER_CREATE]),
+        response=UserOutSchema,
+        summary="[Admin] Créer un utilisateur (administrateur ou gérant de réseau)",
+        description=(
+            "Réservée à l'administration (permission `user:create`). "
+            "`user_type` = `admin` crée un administrateur (groupe « administration ») ; "
+            "`user_type` = `ownermicrotik` crée un gérant de réseau (groupe « init-proprietaire-network »). "
+            "Le compte est inactif jusqu'à l'activation par le lien envoyé par mail."
+        ),
+        )
 def create_user(request,user:UserInSchema) -> UserOutSchema:
     return user_creation(data=user.model_dump())
 
@@ -108,7 +116,7 @@ def create_user(request,user:UserInSchema) -> UserOutSchema:
 @user_router.post(
         '/register/',
         response={201: UserOutSchema},
-        summary="Créer un compte (propriétaire de réseau)",
+        summary="Inscription publique d'un gérant de réseau",
         description=(
             "Inscription publique. Le type de compte est toujours « propriétaire de réseau » ; "
             "le compte est inactif jusqu'à l'activation via le lien reçu par mail "
@@ -162,7 +170,11 @@ def update_user(request,slug,data:UserAdminUpdate)-> UserOutSchema:
                 )
 
 
-@user_router.post('profile/users/reset_password/',auth=PermissionsChecker())
+@user_router.post(
+        'profile/users/reset_password/',
+        auth=PermissionsChecker(permissions=[PermissionsEnum.USER_RESET_PASSWORD]),
+        description="permettre a un admin de reinitialiser le mot de passe d'un user"
+        )
 def user_reset_password(request,data:UserPasswordUpdate) -> dict[int,str]:
     password = secrets.token_urlsafe(9)
     

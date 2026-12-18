@@ -5,8 +5,8 @@ set -e
 echo "--> Exécution des migrations..."
 python manage.py migrate --noinput
 
-echo "--> Creation des groups..."
-python manage.py loaddata app/permissions/initial_group.json 
+# echo "--> Creation des groups..."
+# python manage.py loaddata app/permissions/initial_group.json 
 
 echo "--> Creation des permissions..."
 python manage.py add_permissions

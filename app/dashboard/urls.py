@@ -113,7 +113,9 @@ def admin_failures_view(
 @dashboard_router.post(
     "/admin/failures/{transaction_slug}/redeliver",
     response=RedeliveryOut,
-    auth=PermissionsChecker(permissions=[PermissionsEnum.DEPOSIT_RETRY]),
+    # DEPOSIT_RETRY peut être donné aux propriétaires (route réseau ci-dessus, avec owner=True) :
+    # sans contrôle de réseau ici, il faut une permission réservée à l'administration.
+    auth=PermissionsChecker(permissions=[PermissionsEnum.DEPOSIT_RETRY_ALL]),
     summary="Relivrer le voucher d'un achat payé (admin)",
 )
 def admin_redeliver_view(request, transaction_slug: str):

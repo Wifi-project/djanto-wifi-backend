@@ -2,6 +2,7 @@ from ninja import Router
 from app.users.models import User
 from ninja.pagination import paginate,LimitOffsetPagination
 from typing import List
+from ninja.errors import HttpError
 from app.gdms.models import Network,NetworkOwner,Gdms,Profil
 
 
@@ -58,6 +59,8 @@ from app.gdms.schemas import (
     ResponseStatus,
     InvitationOut,
     MyNetworkPermissionsOut,
+
+    NetworkWithProfil,
 )
 from app.gdms.invitations import (
     cancel_invitation,
@@ -163,6 +166,27 @@ async def delete_network(request,network_slug:str) -> dict[str,str]:
     return await delete_network_service(network=network)
 
 
+
+@gdms.get(
+        "/network/{ssid_name}/info/",
+        tags=['Network'],
+        auth=None,
+        response=NetworkWithProfil,
+        summary="Optenir les infos d'un reseau en fonction de son ssid",
+        description="Cette route permet d'optenir des informations d'un reseau en fonction de son mac.\n"
+        "utiliser sur la route de paiement de ticket en ligne.",
+
+)
+def network_ssid(request,ssid_name):
+    network = Network.objects.prefetch_related('profils').filter(slug=ssid_name).first()
+
+    if not network:
+        raise HttpError(
+            status_code=404,
+            message="aucun reseau correspondant trouver."
+        )
+
+    return 200, network
 
 
 #------------------------GESTION GDMS---------------------------------#

@@ -1,6 +1,7 @@
 from ninja.schema import Schema
 from ninja import ModelSchema, Field
-from app.gdms.models import Gdms
+from typing import Annotated
+from pydantic import StringConstraints
 from decimal import Decimal
 from typing import List
 from enum import Enum
@@ -52,8 +53,7 @@ class ProfilBase(Schema):
 class ProfilOutSchema(ProfilBase):
     slug:str
 
-    class Config:
-        from_attributes = True
+    model_config = {"from_attributes": True}
 
 
 class ProfilUpdateSchema(ProfilBase):
@@ -74,8 +74,23 @@ class ProfilInSchema(ProfilBase):
 
 #--------------Network------------------#
 
-class NetworkBaseCreateSchemas(Schema):
+class NetworkWithProfil(Schema):
+    slug: str 
     name: str
+    profils: list[ProfilOutSchema]
+
+    model_config = {"from_attributes": True}
+
+class NetworkBaseCreateSchemas(Schema):
+    name: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True,
+            pattern=r"^[A-Za-z0-9 _\-]+$", 
+            min_length=2, 
+            max_length=30
+            )
+    ]
     description: str
     
 class NetworkInSchemas(Schema):

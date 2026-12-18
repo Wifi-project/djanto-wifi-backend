@@ -33,9 +33,18 @@ def env_required(name: str) -> str:
 # Base
 # =====================================================================
 
+DATABASES = {"default": dj_database_url.parse(
+    env_required("DATABASE_URL"), conn_max_age=600, conn_health_checks=True,
+)}
+SECURE_REDIRECT_EXEMPT = [r"^health/$"]
+
+
+
 SECRET_KEY = env_required("SECRET_KEY")
 if SECRET_KEY.startswith("django-insecure"):
     raise ImproperlyConfigured("SECRET_KEY de développement utilisée en production.")
+
+DEBUG = False
 
 
 # =====================================================================

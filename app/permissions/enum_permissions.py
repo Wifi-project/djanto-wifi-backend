@@ -15,6 +15,7 @@ class PermissionsEnum(str, Enum):
     USER_DELETE = "users:delete"
     USER_VALIDATE = "users:validate"
     USER_READ_ALL_USERS = "users:read_all_users"
+    USER_RESET_PASSWORD = "users:reset_password"          # Admin : réinitialiser le mot de passe d'un autre utilisateur
 
     # --- Permissions & Groupes ---
     PERMISSION_READ = "permission:read"
@@ -110,7 +111,19 @@ class PermissionsEnum(str, Enum):
     DEPOSIT_READ = "deposit:read"
     DEPOSIT_READ_ALL = "deposit:read_all"
     DEPOSIT_RETRY = "deposit:retry"
+    DEPOSIT_RETRY_ALL = "deposit:retry_all"                # Admin : relivrer un achat de n'importe quel réseau
     DEPOSIT_CANCEL = "deposit:cancel"
+
+    # --- Transactions (paiements Djomy : achats de vouchers, abonnements, configuration) ---
+    TRANSACTION_READ_ALL = "transaction:read_all"          # Admin : toutes les transactions de la plateforme
+    TRANSACTION_READ = "transaction:read"                  # Admin : détail d'une transaction
+    TRANSACTION_VOUCHER_READ = "transaction:read_voucher"  # Owner : achats de vouchers de SON réseau
+
+    # --- Moyens de paiement (PaymentMethod : Orange Money, MTN MoMo...) ---
+    PAYMENT_METHOD_CREATE = "payment_method:create"
+    PAYMENT_METHOD_READ = "payment_method:read"
+    PAYMENT_METHOD_UPDATE = "payment_method:update"
+    PAYMENT_METHOD_DELETE = "payment_method:delete"
 
     # --- Tickets / Clients Hotspot (Modèle Client généré après paiement) ---
     CLIENT_READ = "client:read"
@@ -162,6 +175,7 @@ class PermissionsEnum(str, Enum):
             "users:delete": "Suppression des utilisateurs",
             "users:validate": "Validation des utilisateurs",
             "users:read_all_users": "La lecture de tous les utilisateurs",
+            "users:reset_password": "Réinitialiser le mot de passe d'un utilisateur (administration)",
 
             # Permissions & Groupes
             "permission:read": "Lecture des permissions",
@@ -272,7 +286,19 @@ class PermissionsEnum(str, Enum):
             "deposit:read": "Consulter l'historique de ses ventes et dépôts",
             "deposit:read_all": "Consulter toutes les transactions du système",
             "deposit:retry": "Relancer manuellement la génération d'un ticket bloqué",
+            "deposit:retry_all": "Relivrer le voucher d'un achat sur n'importe quel réseau (administration)",
             "deposit:cancel": "Annuler ou invalider un dépôt de paiement",
+
+            # Transactions
+            "transaction:read_all": "Consulter toutes les transactions de la plateforme (Admin)",
+            "transaction:read": "Consulter le détail d'une transaction (Admin)",
+            "transaction:read_voucher": "Consulter les achats de vouchers de son réseau (Propriétaire)",
+
+            # Moyens de paiement
+            "payment_method:create": "Ajouter un moyen de paiement (Admin)",
+            "payment_method:read": "Consulter les moyens de paiement (Admin)",
+            "payment_method:update": "Modifier ou désactiver un moyen de paiement (Admin)",
+            "payment_method:delete": "Supprimer un moyen de paiement (Admin)",
 
             # Clients & Tickets Hotspot
             "client:read": "Consulter la liste des tickets/codes générés",

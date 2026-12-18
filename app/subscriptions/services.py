@@ -18,7 +18,7 @@ from app.gdms.models import Network
 from django.utils import timezone
 from datetime import timedelta
 from app.subscriptions.models import SubscriptionCategorie
-
+import time
 
 
 
@@ -318,7 +318,7 @@ def return_url_config_service(transaction:Transaction):
         network.subscription_at = timezone.now()
         network.configuration_paid = True
         network.subscription_expire_at = timezone.now() + timedelta(days=30)
-        network.asave(update_fields=["subscription_expire_at","configuration_paid"])
+        network.save(update_fields=["subscription_expire_at","configuration_paid"])
 
         return {
             'status':'success',

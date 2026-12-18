@@ -2,10 +2,13 @@ from app.transactions.models import Transaction,TransactionType
 from django.db.models import Q
 from app.utils.pagination import paginate_queryset
 from ninja.errors import HttpError
-from app.api_extern.djomy import DjomyClient
+from app.api_extern.djomy import djomy_client
 from app.utils.enum import WebhookEvent
-from app.transactions.tasks import webhook
+from app.transactions.tasks import webhook_task
 from asgiref.sync import async_to_sync
+import logging as _logging
+
+_webhook_logger = _logging.getLogger("app.transactions.webhook")
 
 
 def list_transaction_log(search:str,status:str,page_num:int,page_size:int,type=str):
@@ -56,26 +59,21 @@ def log_transactions_for_owner_network(
 
 
 
+def handle_transaction_webhook(signature_header: str, raw_body: bytes, data: dict):
 
-def handle_transaction_webhook(signature_header: str, data: dict):
-    try:
-        version_prefix, received_signature = signature_header.split(":")
-    except ValueError:
-        raise HttpError(400, "Format de signature invalide")
+    if not djomy_client.webhook_signature_check(raw_body=raw_body, signature_header=signature_header):
+        _webhook_logger.warning(
+            "Webhook Djomy refusé : signature invalide (eventId=%s, eventType=%s)",
+            data.get("eventId"), data.get("eventType"),
+        )
+        raise HttpError(401, "Signature du webhook invalide")
 
-    hmac = DjomyClient()
-    async_to_sync(hmac.webhook_signature_check)(received_signature=received_signature)
-    
     event_type = data.get("eventType")
-    event_id = data.get("eventId")
     webhook_data = data.get("data", {})
 
-    # Appel direct (puisque tu as retiré @shared_task pour tester)
-    return webhook(
+    webhook_task.delay(
         event_type=event_type,
-        webhook_data=webhook_data
+        webhook_data=webhook_data,
     )
 
-    print(f"Webhook reçu : {event_type} (ID: {event_id})")
-
-    # return {'status': 'success', 'message': 'Webhook reçus avec succès.'}
+    return {'status':"success", "message":"webhook reçus avec success."}

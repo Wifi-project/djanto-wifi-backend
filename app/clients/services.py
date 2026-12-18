@@ -1,12 +1,16 @@
 from __future__ import annotations
 from datetime import datetime
+import string,secrets
+import contextlib
+import time
+from django.db import connection
 from django.utils import timezone
 from ninja.errors import HttpError
 from http import HTTPStatus
 from app.clients.models import  Client,Status
 from typing import TYPE_CHECKING
 from app.users.models import User
-from django.db import transaction
+from django.db import transaction,IntegrityError
 from django.db.models import F
 from app.api_extern.adapterPayement import adapeter_payement
 from django.db import transaction as db_transaction
@@ -14,18 +18,39 @@ from app.gdms.api_gdms import gdms_service
 from app.clients.models import GroupClient
 from app.gdms.models import Network
 from app.gdms.models import Profil
-from asgiref.sync import async_to_sync
+from asgiref.sync import async_to_sync,sync_to_async
 from app.transactions.models import Transaction,TransactionType,PaymentMethod,TransactionStatus
 import secrets
 from app.api_extern.nimba_sms import send_sms
 from app.commone.email import sender_email
+
+
+SYSTEM_VOUCHER_BATCH_SIZE = 200
+ALPHABET = "".join(c for c in string.ascii_uppercase if c not in "OIL")  
+LONGUEUR = 8
+
+VOUCHER_LOCK_NAMESPACE = 1001
+VOUCHER_LOCK_TIMEOUT_SECONDS = 60   
+VOUCHER_LOCK_POLL_SECONDS = 0.2     
+
+
+class VoucherGenerationError(Exception):
+    """La génération d'un lot de vouchers sur GDMS a échoué."""
+
+
 
 async def deposit_voucher(network_slug: str, data: dict):
     payementMethod = data.get('paymentMethod', "")
     profil_slug = data.get("profil_slug", "")
     phone_number = data.get('phone_number', "")
 
-    network = await Network.objects.filter(slug=network_slug,status= Status.ACTIVE,admin_blocked=False).afirst()
+    network = await (Network.objects.filter(
+        slug=network_slug,
+        status= Status.ACTIVE,
+        admin_blocked=False)
+        .afirst()
+    )
+
     if not network:
         raise HttpError(
             status_code=HTTPStatus.BAD_REQUEST,
@@ -39,7 +64,7 @@ async def deposit_voucher(network_slug: str, data: dict):
         )
 
     payemant_method = await PaymentMethod.objects.filter(code=payementMethod, is_active=True).afirst()
-    profile = await Profil.objects.filter(slug = profil_slug).afirst()
+    profile = await Profil.objects.filter(slug = profil_slug,network=network).afirst()
 
     if not payemant_method or not profile:
         raise HttpError(
@@ -81,16 +106,41 @@ async def deposit_voucher(network_slug: str, data: dict):
     }
 
 
+def _gen_new_codes(n):
+    """Retourne n codes absents de la base."""
+    codes = set()
+    while len(codes) < n:
+        candidats = {"".join(secrets.choice(ALPHABET) for _ in range(LONGUEUR))
+                        for _ in range(n - len(codes))
+                    }
 
-# ---------------------- Livraison des vouchers achetés ----------------------
-# Règle : aucun appel réseau (GDMS, SMS) ne doit être fait pendant qu'une
-# transaction DB est ouverte ou qu'une ligne est verrouillée.
-
-SYSTEM_VOUCHER_BATCH_SIZE = 500
+        existants = set(Client.objects.filter(code__in=candidats).values_list("code", flat=True))
+        codes |= candidats - existants
+    return list(codes)
 
 
-class VoucherGenerationError(Exception):
-    """La génération d'un lot de vouchers sur GDMS a échoué."""
+def creer_tickets(voucher_numbers:int,profile_name:str,profil:Profil,amount,network:Network,generate:str):
+    """Crée n tickets uniques en base et retourne leurs codes."""
+    for _ in range(3):
+        codes = _gen_new_codes(voucher_numbers)
+        try:
+            with transaction.atomic():
+                Client.objects.bulk_create(
+                    [Client(
+                        code=c,
+                        profil_name=profile_name,
+                        profil = profil,
+                        amount=amount,
+                        network=network,
+                        generate=generate,
+                        ) for c in codes],
+                    # batch_size=500,
+                )
+            return codes
+        except IntegrityError:
+            continue
+    raise RuntimeError("Création des tickets impossible")
+
 
 
 def credit_network_wallet(network_id: int, amount, transaction: Transaction | None = None) -> None:
@@ -102,7 +152,7 @@ def freeze_sale_commission(transaction: Transaction) -> None:
     """Fige sur la vente le taux de commission du réseau et la commission de la plateforme."""
     from app.finances.utils import calcul_deduction
 
-    rate = Network.objects.filter(pk=transaction.network_id).values_list("commission_rate", flat=True).first()
+    rate = Network.objects.filter(slug=transaction.network.slug).values_list("commission_rate", flat=True).first()
     if rate is None:
         return
     _, commission = calcul_deduction(transaction.amount, rate)
@@ -111,29 +161,63 @@ def freeze_sale_commission(transaction: Transaction) -> None:
     transaction.save(update_fields=["commission_rate", "commission_amount"])
 
 
-def reserve_voucher(transaction: Transaction) -> Client | None:
+
+@contextlib.contextmanager
+def _network_generation_lock(network_id: int):
+    """Advisory lock Postgres de session sur le réseau, pris HORS transaction : aucune ligne n'est bloquée."""
+    deadline = time.monotonic() + VOUCHER_LOCK_TIMEOUT_SECONDS
+    with connection.cursor() as cursor:
+        while True:
+            cursor.execute("SELECT pg_try_advisory_lock(%s, %s)", [VOUCHER_LOCK_NAMESPACE, network_id])
+            if cursor.fetchone()[0]:
+                break
+            if time.monotonic() > deadline:
+                raise VoucherGenerationError("Génération déjà en cours pour ce réseau, réessayez.")
+            time.sleep(VOUCHER_LOCK_POLL_SECONDS)
+
+    try:
+        yield
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_unlock(%s, %s)", [VOUCHER_LOCK_NAMESPACE, network_id])
+
+
+def _free_system_vouchers(network: Network,profil:Profil):
+    """
+    Les tickets système disponibles à la vente pour un réseau.
+    Utilisé par reserve_voucher ET par la vérification sous verrou : une seule définition
+    de "ticket libre", pour que les deux soient toujours d'accord.
+    """
+    return Client.objects.filter(
+        network=network, 
+        status=Client.VALIDE, 
+        generate=Client.SYSTEME,
+        profil = profil
+        )
+
+
+def reserve_voucher(transaction: Transaction,profil:Profil) -> Client | None:
     """
     Attribue un voucher libre du réseau à la transaction.
     Idempotent : si un voucher est déjà lié à cette transaction, il est renvoyé.
     Uniquement des requêtes DB : peut être appelé à l'intérieur d'un bloc atomic.
     """
     with db_transaction.atomic():
-        existing = Client.objects.filter(transaction=transaction).first()
+        existing = Client.objects.filter(transaction=transaction,profil=profil).first()
         if existing:
             return existing
 
         voucher = (
-            Client.objects
+            _free_system_vouchers(transaction.network,profil=profil)
             .select_for_update(skip_locked=True)
-            .filter(network_id=transaction.network_id, buy=False)
             .first()
         )
         if not voucher:
             return None
 
-        voucher.buy = True
+        voucher.status = Client.BUY
         voucher.transaction = transaction
-        voucher.save(update_fields=["buy", "transaction"])
+        voucher.save(update_fields=["status", "transaction"])
         return voucher
 
 
@@ -141,60 +225,44 @@ def generate_system_vouchers(network: Network, profil: Profil) -> int:
     """
     Crée un lot de vouchers sur GDMS et les enregistre en base.
     Appels réseau longs : ne jamais appeler dans un bloc atomic.
+
+    Protégé par un verrou par réseau : si deux achats arrivent en même temps avec un
+    stock vide, un seul lot est généré. Renvoie le nombre de tickets créés (0 si un
+    autre appel a déjà rempli le stock pendant l'attente du verrou).
     """
-    name = f"systeme_voucher_{secrets.token_urlsafe(10)}"
 
-    created = async_to_sync(gdms_service.create_vouchers)(
-        network_id=network.network_id,
-        upRate=profil.up_rate,
-        downRate=profil.down_rate,
-        name=name,
-        count=SYSTEM_VOUCHER_BATCH_SIZE,
-        effect_duration_map=profil.session_timeout_dict,
-        max_devices=profil.shared_users,
-    )
-    if not created or not created.get("status"):
-        raise VoucherGenerationError("Échec de la création des vouchers sur GDMS")
+    with _network_generation_lock(network.pk):
+        if _free_system_vouchers(network,profil=profil).exists():
+            return 0
 
-    groups = async_to_sync(gdms_service.list_group_voucher)(
-        network_id=network.network_id,
-        page_num=1,
-        page_size=10,
-        search=name,
-    )
-    if not groups or not groups.get("status"):
-        raise VoucherGenerationError("Échec de la récupération du groupe de vouchers")
+        name = f"systeme_voucher_{secrets.token_urlsafe(10)}"
 
-    group_result = (groups.get("data") or {}).get("result") or []
-    group_id = group_result[0].get("id") if group_result else None
-    if not group_id:
-        raise VoucherGenerationError("ID du groupe GDMS introuvable")
-
-    vouchers = async_to_sync(gdms_service.list_voucher_in_group)(
-        search="",
-        group_id=group_id,
-        network_id=network.network_id,
-        page_num=1,
-        page_size=SYSTEM_VOUCHER_BATCH_SIZE,
-    )
-    if not vouchers or not vouchers.get("status"):
-        raise VoucherGenerationError("Échec de la récupération des vouchers du groupe GDMS")
-
-    voucher_result = (vouchers.get("data") or {}).get("result") or []
-    clients = [
-        Client(
-            code_password=voucher["password"],
-            code_username=voucher["password"],
+        codes = creer_tickets(
+            voucher_numbers=SYSTEM_VOUCHER_BATCH_SIZE,
+            profile_name=profil.name,
+            amount=profil.price,
+            profil=profil,
             network=network,
+            generate=Client.SYSTEME
         )
-        for voucher in voucher_result
-        if voucher.get("password")
-    ]
-    if not clients:
-        raise VoucherGenerationError("Aucun voucher retourné par le groupe GDMS")
 
-    Client.objects.bulk_create(clients)
-    return len(clients)
+        created = async_to_sync(gdms_service.create_vouchers)(
+            network_id=network.network_id,
+            upRate=profil.up_rate,
+            downRate=profil.down_rate,
+            name=name,
+            count=SYSTEM_VOUCHER_BATCH_SIZE,
+            effect_duration_map=profil.session_timeout_dict,
+            max_devices=profil.shared_users,
+            codes=codes,
+            voucher_format=2,
+            length=8,
+        )
+        if not created or not created.get("status"):
+            raise VoucherGenerationError("Échec de la création des vouchers sur GDMS")
+
+        Client.objects.filter(code__in=codes,generate=Client.SYSTEME, profil=profil, status=Client.CREATE).update(status=Client.VALIDE)
+        return len(codes)
 
 
 def deliver_voucher(transaction: Transaction) -> dict:
@@ -204,13 +272,13 @@ def deliver_voucher(transaction: Transaction) -> dict:
     À appeler HORS transaction DB. Idempotent : peut être rejoué (webhook renvoyé)
     sans attribuer un second voucher ni renvoyer un SMS déjà parti.
     """
-    voucher = reserve_voucher(transaction)
+    voucher = reserve_voucher(transaction=transaction, profil= transaction.profil)
 
     if voucher is None:
         if transaction.profil is None:
             return {"status": "error", "message": "Profil introuvable pour cette transaction."}
-        generate_system_vouchers(transaction.network, transaction.profil)
-        voucher = reserve_voucher(transaction)
+        generate_system_vouchers(network = transaction.network, profil= transaction.profil)
+        voucher = reserve_voucher(transaction, transaction.profil)
 
     if voucher is None:
         return {"status": "error", "message": "Aucun voucher disponible pour ce réseau."}
@@ -220,7 +288,7 @@ def deliver_voucher(transaction: Transaction) -> dict:
 
     response_sms = async_to_sync(send_sms.send)(
         transaction.phone_number,
-        message=f"Votre voucher de connexion : \n {voucher.code_password} \n prix: {transaction.amount}",
+        message=f"Votre voucher de connexion : \n {voucher.code} \n prix: {transaction.amount}",
     )
 
     if response_sms and response_sms.get("status") == "success":
@@ -238,29 +306,52 @@ class ClientService:
     async def create_voucher_service(network:Network,profil_slug,voucher_number):
         profil = await network.profils.filter(slug=profil_slug).afirst()
         name = f"voucher_{profil.name}-{timezone.now().date()}-{secrets.token_urlsafe(2)}"
+
+        if voucher_number > 200:
+            raise HttpError(
+                status_code=HTTPStatus.BAD_REQUEST,
+                message="le nombre maximum de ticket est de 200"
+            )  
+
         if not profil:
             raise HttpError(
                 status_code=HTTPStatus.BAD_REQUEST,
                 message="Aucun slug correspondant a ce profil."
             )
 
-        tickets = None 
+        tickets = None
+
+        codes = await sync_to_async(creer_tickets)(
+            voucher_numbers=voucher_number,
+            profile_name=profil.name,
+            amount=profil.price,
+            network=network,
+            profil=profil,
+            generate=Client.OWNER
+            )
 
         tickets = await gdms_service.create_vouchers(
             network_id= network.network_id,
             upRate= profil.up_rate,
             downRate=profil.down_rate,
             name = name,
+            length=8,
             count=voucher_number,
             effect_duration_map=profil.session_timeout_dict,
             max_devices= profil.shared_users,
+            codes=codes,
+            voucher_format=2
         )
-        if tickets.get('status'):
-            GroupClient.objects.acreate(
+        if tickets and tickets.get('status'):
+            await Client.objects.filter(code__in=codes).aupdate(status=Client.VALIDE)
+
+            groupe = await GroupClient.objects.acreate(
                 name = name,
                 network = network,
                 number_voucher = voucher_number
             )
+            await groupe.clients.aadd(*codes)
+
             return {'status':'success','message':"la generation effecuteur avec success."}
 
         raise HttpError(
@@ -405,15 +496,5 @@ class ClientService:
             )
         
         return res.get("data")
-
-
-    # @staticmethod
-    # def kick_client_service(microtik: Microtik, username: str, subscription: SubscriptionWG) -> dict:
-    #     """Expulse un utilisateur de la session active sans désactiver son ticket."""
-    #     res = gdms_service.kick_guest(
-
-    #     )
-
-
 
 

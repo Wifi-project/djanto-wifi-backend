@@ -66,7 +66,8 @@ def network_dashboard(network: Network, date_from: date | None = None, date_to: 
     sales = _paid(network=network, type=TransactionType.VOUCHER_PURCHASE)
     period_sales = sales.filter(created_at__range=(date_from, date_to))
     paid = Q(status=WithdrawalStatus.COMPLETED)
-    processing = Q(status=WithdrawalStatus.PROCESSING)
+    # "En cours" = pas encore clôturé : en attente OU pris en charge (argent débité, pas encore payé).
+    processing = Q(status__in=[WithdrawalStatus.PENDING, WithdrawalStatus.PROCESSING])
 
     return {
         "period": _period(date_from, date_to),
@@ -142,7 +143,8 @@ def admin_dashboard(date_from: date | None = None, date_to: date | None = None) 
         blocked=Count("id", filter=Q(admin_blocked=True)),
         wallet_total=_sum("wallet_balance"),
     )
-    processing = Q(status=WithdrawalStatus.PROCESSING)
+    # "En cours" = pas encore clôturé : en attente OU pris en charge (argent débité, pas encore payé).
+    processing = Q(status__in=[WithdrawalStatus.PENDING, WithdrawalStatus.PROCESSING])
     paid_in_period = Q(status=WithdrawalStatus.COMPLETED, completed_at__date__range=(date_from, date_to))
 
     top_networks = (

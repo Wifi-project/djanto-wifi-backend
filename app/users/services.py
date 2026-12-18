@@ -11,7 +11,7 @@ from app.commone.email import (
     send_mail_registration,
     )
 from urllib.parse import unquote
-from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
+from app.users.tokens import ACTIVATION, RESET, make_token, read_token
 
 
 
@@ -53,8 +53,7 @@ def user_creation(data:dict=[str,str | bool] ):
         group.users.add(user)
     username = f'{user.first_name} {user.last_name}'
 
-    signer = TimestampSigner()
-    token = signer.sign(user.email)
+    token = make_token(user, ACTIVATION)
     
 
     send_mail_creation(username=username,email=user.email,pwd=password,activation_token=token)
@@ -103,7 +102,7 @@ def register_owner_service(data: dict) -> User:
     except IntegrityError:
         raise HttpError(409, "Un utilisateur avec ce mail existe déjà.")
 
-    token = TimestampSigner().sign(user.email)
+    token = make_token(user, ACTIVATION)
     send_mail_registration(
         username=f"{user.first_name} {user.last_name}",
         email=user.email,
@@ -113,20 +112,8 @@ def register_owner_service(data: dict) -> User:
 
 
 def user_activation_service(token):
-    token = unquote(token)
-    signer = TimestampSigner()
-
-    try:
-        email = signer.unsign(token, max_age=86400)
-    except SignatureExpired:
-        raise HttpError(400, "Le lien d'activation a expiré. Veuillez demander un nouveau lien.")
-    except BadSignature:
-        raise HttpError(400, "Token d'activation invalide.")
-
-    try:
-        user = User.objects.get(email=email)
-    except User.DoesNotExist:
-        raise HttpError(400, "Utilisateur introuvable.")
+    # Lien à usage unique : une fois le compte activé, le même lien est refusé.
+    user = read_token(unquote(token), ACTIVATION)
 
     if user.is_active:
         raise HttpError(400, "Ce compte est déjà activé.")
@@ -144,8 +131,7 @@ def forgot_password_service(email):
     except User.DoesNotExist:
         return {"status": "success", "message": "Un lien de réinitialisation a été envoyé."}
 
-    signer = TimestampSigner()
-    reset_token = signer.sign(user.email)
+    reset_token = make_token(user, RESET)
 
     username = f"{user.first_name} {user.last_name}".strip() or "Utilisateur"
 
@@ -160,19 +146,8 @@ def forgot_password_service(email):
 
 
 def set_new_password(token,new_password1,new_password2):
-    signer = TimestampSigner()
-    
-    try:
-        email = signer.unsign(token, max_age=7200)
-    except SignatureExpired:
-        raise HttpError(400, "Le lien de réinitialisation a expiré (valable 2 heures). Veuillez refaire une demande.")
-    except BadSignature:
-        raise HttpError(400, "Token de réinitialisation invalide.")
-
-    try:
-        user = User.objects.get(email=email)
-    except User.DoesNotExist:
-        raise HttpError(404, "Utilisateur introuvable.")
+    # Lien à usage unique : une fois le mot de passe changé, le même lien est refusé.
+    user = read_token(token, RESET)
 
     if new_password1 != new_password2:
         raise HttpError(

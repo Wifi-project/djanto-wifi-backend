@@ -63,7 +63,7 @@ def permission_group_list(request) -> List[PermissionGroupsList]:
     "/group/create",
     response=PermissionGroupsList,
     summary="Création du groupe de permission",
-    auth=([PermissionsChecker(PermissionsEnum.PERMISSION_CREATE)]),
+    auth=([PermissionsChecker(permissions=[PermissionsEnum.PERMISSION_CREATE])]),
 )
 def create_group_permissions(request, data: PermissionGroupCreateSchema):
     """la creation d'un groupe de permission a noté que le nom doit etre unique"""
@@ -111,7 +111,7 @@ def add_user(request, group_slug: str, data: AddAndRemoveInGroup):
 
 @permissions.post(
     "/group/{group_slug}/add-permissions",
-    auth=([PermissionsChecker(PermissionsEnum.PERMISSION_UPDATE)]),
+    auth=([PermissionsChecker(permissions=[PermissionsEnum.PERMISSION_UPDATE])]),
     summary="Ajouter des permissions à un groupe",
 )
 def add_permissions(request, group_slug: str, data: AddAndRemoveInGroup):
@@ -123,7 +123,7 @@ def add_permissions(request, group_slug: str, data: AddAndRemoveInGroup):
 
 @permissions.delete(
     "/group/{group_slug}/remove-users",
-    auth=([PermissionsChecker(PermissionsEnum.PERMISSION_UPDATE)]),
+    auth=([PermissionsChecker(permissions=[PermissionsEnum.PERMISSION_UPDATE])]),
     summary="Supprimer des utilisateurs d'un groupe",
 )
 def remove_users_from_group(
@@ -137,7 +137,7 @@ def remove_users_from_group(
 
 @permissions.delete(
     "/group/{group_slug}/remove-permissions",
-    auth=([PermissionsChecker(PermissionsEnum.PERMISSION_UPDATE)]),
+    auth=([PermissionsChecker(permissions=[PermissionsEnum.PERMISSION_UPDATE])]),
     summary="Supprimer des permissions d'un groupe",
 )
 def remove_permissions_from_group(
@@ -151,7 +151,7 @@ def remove_permissions_from_group(
 
 @permissions.delete(
     "/group/{group_slug}/delete",
-    auth=([PermissionsChecker(PermissionsEnum.PERMISSION_DELETE)]),
+    auth=([PermissionsChecker(permissions=[PermissionsEnum.PERMISSION_DELETE])]),
     summary="Supprimer le groupe de permission",
 )
 def delete_group_permission(request, group_slug: str):

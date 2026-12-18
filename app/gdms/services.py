@@ -11,30 +11,33 @@ from app.commone.email import send_mail_creation
 from config import settings
 # from app.gdms.tasks import provision_gdms_task
 from app.gdms.api_gdms import gdms_service
-
-
+from datetime import timedelta
+from django.utils import timezone
+from django.utils.timezone import now
 
 #---------------------Network---------------------------------#
 
 async def check_network_name_service(name:str) -> dict[str,str]:
     """Cette fonction cree le network et fait la configuration ssid automatiquement."""
-    if await Network.objects.filter(name=name).aexists():
+    from app.transactions.models import Transaction
+    if await Network.objects.filter(name=name).aexists() :
         return {"status": 'failled', "message":"Erreur ce nom de resau exist deja."}
+
+    if await Transaction.objects.filter(network_name=name,created_at__gte=now() - timedelta(minutes=15) ).exists():
+        return {"status": 'failled', "message":"Erreur ce nom de resau est momentanement reserver."}
     
     return {"status": 'success', "message":"nom de reseau valide."}
 
 
 async def create_network_service(data: dict, user) -> Network:
-    name = data.get('name', '')
-    if not name:
+    network_name = data.get('name', '')
+    if not network_name:
         raise HttpError(
             status_code=HTTPStatus.BAD_REQUEST,
             message="le name est obligatoir."
         )
 
-    network_name = name.replace(" ", "_").replace("-", "_")
-
-    if await Network.objects.filter(name=name).aexists():
+    if await Network.objects.filter(name=network_name).aexists():
         raise HttpError(
             status_code=HTTPStatus.BAD_REQUEST,
             message="erreur ce nom de reseau existe deja"
@@ -58,18 +61,18 @@ async def create_network_service(data: dict, user) -> Network:
             message=f"Identifiant réseau absent: {response}",
         )
 
-    ssid = await gdms_service.create_ssid(
+    ssid = await gdms_service.setup_cloned_network_ssid(
             network_id=network_id,
             ssid_name=network_name
         )
     if not ssid.get('status'):
         raise HttpError(
             status_code=HTTPStatus.BAD_REQUEST,
-            message=f"erreur de la creation ssid {ssid.get('data')}"
+            message=f"erreur de la configuration du ssid {ssid.get('data')}"
         )
 
     ssid_data = ssid.get('data', {})
-    ssid_id = ssid_data.get('id')
+    ssid_id = ssid_data.get('ssid_id')
 
     network = await Network.objects.acreate(
         **data, 
@@ -115,8 +118,7 @@ async def update_network_service(network:Network, data:dict[str,str]) -> Network
         network_id=network_id,
         network_name=new_name
     )
-    print('((((((()))))))')
-    print(response)
+
     if not response.get('status'):
         raise HttpError(
             status_code=HTTPStatus.BAD_REQUEST,
@@ -130,7 +132,6 @@ async def update_network_service(network:Network, data:dict[str,str]) -> Network
         current_ssid_name= network.name
         )
 
-    print(response_ssid)
 
     if not response_ssid.get('status'):
         raise HttpError(
@@ -439,12 +440,12 @@ def create_owner_service(network:Network,owner_data:dict) -> NetworkOwner:
     if group:
         network_owner.group_permissions.add(group)
     username = f"{user.first_name} {user.last_name}"
-    from django.core.signing import TimestampSigner
+    from app.users.tokens import ACTIVATION, make_token
     send_mail_creation(
         username=username,
         email=user.email,
         pwd=pwd,
-        activation_token=TimestampSigner().sign(user.email),
+        activation_token=make_token(user, ACTIVATION),
     )
 
     return network_owner
