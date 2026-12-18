@@ -160,8 +160,8 @@ def respond_invitation(user: User, slug: str, accept: bool) -> NetworkInvitation
                 inviter_email = invitation.invited_by.email
                 subject = f"Invitation {verb}e : {invitation.network.name}"
                 body = (
-                    f"Bonjour {invitation.invited_by.get_username()},\n\n"
-                    f"{user.get_username()} ({user.email}) a {verb} votre invitation à gérer "
+                    f"Bonjour {invitation.invited_by.get_username},\n\n"
+                    f"{user.get_username} ({user.email}) a {verb} votre invitation à gérer "
                     f"le réseau « {invitation.network.name} ».\n\nL'équipe Djanto wifi"
                 )
                 db_transaction.on_commit(lambda: _email(subject, body, inviter_email))
