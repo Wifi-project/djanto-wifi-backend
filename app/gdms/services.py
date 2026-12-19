@@ -19,11 +19,15 @@ from django.utils.timezone import now
 
 async def check_network_name_service(name:str) -> dict[str,str]:
     """Cette fonction cree le network et fait la configuration ssid automatiquement."""
-    from app.transactions.models import Transaction
+    from app.transactions.models import Transaction, TransactionStatus
     if await Network.objects.filter(name=name).aexists() :
         return {"status": 'failled', "message":"Erreur ce nom de resau exist deja."}
 
-    if await Transaction.objects.filter(network_name=name,created_at__gte=now() - timedelta(minutes=15) ).exists():
+    if await Transaction.objects.filter(
+        network_name=name,
+        created_at__gte=now() - timedelta(minutes=15), 
+        status__in = [TransactionStatus.COMPLETED,TransactionStatus.PENDING, TransactionStatus.PROCESSING]
+        ).aexists():
         return {"status": 'failled', "message":"Erreur ce nom de resau est momentanement reserver."}
     
     return {"status": 'success', "message":"nom de reseau valide."}
