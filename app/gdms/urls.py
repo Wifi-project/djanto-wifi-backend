@@ -625,7 +625,7 @@ def remove_owner(request,network_slug:str,data:AddOwnerSchemas):
     network = request.network
 
     return remove_owner_service(
-        user_slug=data.email,
+        email=data.email,
         network=network
     )
 

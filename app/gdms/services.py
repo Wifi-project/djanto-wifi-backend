@@ -325,6 +325,11 @@ async def check_device_online_service(network: Network, mac: str) -> dict[str, s
 
     online = ap.get("status") == 1
     name = ap.get("name") or None
+
+    gdms = Gdms.objects.filter(mac_address=mac, network=network).first()
+    gdms.is_online = True if online else False
+    gdms.save(update_fields=['is_online'])
+
     return {
         "status": "success" if online else "failed",
         "message": f"La borne '{name or wanted}' est {'en ligne' if online else 'hors ligne'}.",
@@ -559,8 +564,8 @@ def create_owner_service(network:Network,owner_data:dict) -> NetworkOwner:
 
 
 
-def remove_owner_service(network:Network, user_slug:str) -> dict:
-    user = User.objects.filter(slug=user_slug).first()
+def remove_owner_service(network:Network, email:str) -> dict:
+    user = User.objects.filter(email=email).first()
     if not user:
         raise HttpError(
             status_code=HTTPStatus.BAD_REQUEST,
