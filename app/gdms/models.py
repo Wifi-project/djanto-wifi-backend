@@ -42,6 +42,9 @@ class Network(Base):
     configuration_paid = models.BooleanField(default=False)
     status = models.CharField(choices=Status,max_length=30, default=Status.ACTIVE)
 
+    def __str__(self):
+        return self.name
+
     @property
     def subscription(self):
         if not self.subscription_expire_at:
@@ -123,6 +126,43 @@ class NetworkInvitation(Base):
         return self.expires_at <= timezone.now()
 
 
+class HotspotRequestStatus(models.TextChoices):
+    PENDING = "pending", "En attente"
+    APPLIED = "applied", "Appliquée sur GDMS"
+    REJECTED = "rejected", "Refusée"
+
+
+class HotspotCustomization(Base):
+    """Demande de personnalisation du portail de connexion (appliquée à la main sur GDMS)."""
+
+    network = models.ForeignKey(Network, on_delete=models.CASCADE, related_name="hotspot_customizations")
+    requested_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="hotspot_customizations"
+    )
+    title = models.CharField(max_length=60, blank=True, default="")
+    description = models.CharField(max_length=200, blank=True, default="")
+    background_color = models.CharField(max_length=7)
+    text_color = models.CharField(max_length=7)
+    image = models.ImageField(upload_to="hotspot/", blank=True)
+    status = models.CharField(
+        max_length=20, choices=HotspotRequestStatus, default=HotspotRequestStatus.PENDING
+    )
+    admin_note = models.TextField(null=True, blank=True, help_text="Motif affiché au gestionnaire en cas de refus")
+    # Date ET heure (Base ne garde que la date)
+    created_at = models.DateTimeField(auto_now_add=True)
+    update_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["network"],
+                condition=models.Q(status="pending"),
+                name="uniq_pending_hotspot_request_per_network",
+            ),
+        ]
+
+
 class Gdms(Base):
     """le routeur gdms"""
     description = models.CharField(max_length=250, null=True, blank=True)
@@ -144,6 +184,9 @@ class Gdms(Base):
     device_add = models.BooleanField(default=False)
     is_online = models.BooleanField(default=True)
     status = models.CharField(choices=Status, default=Status.ACTIVE)
+
+    def __str__(self):
+        return self.mac_address or self.slug
 
 
 

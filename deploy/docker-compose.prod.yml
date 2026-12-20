@@ -13,6 +13,7 @@ x-app: &app
   volumes:
     - ./keys/jwt-signing.pem:/app/jwt-signing.pem:ro
     - ./keys/jwt-signing.pub:/app/jwt-signing.pub:ro
+    - media-data:/app/media
   networks: [djanto_network]
   logging:
     driver: json-file
@@ -85,4 +86,5 @@ networks:
 
 volumes:
   postgres-data:
+  media-data:
   rabbitmq-data:

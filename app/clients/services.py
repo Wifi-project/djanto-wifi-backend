@@ -305,7 +305,6 @@ class ClientService:
     @staticmethod
     async def create_voucher_service(network:Network,profil_slug,voucher_number):
         profil = await network.profils.filter(slug=profil_slug).afirst()
-        name = f"voucher_{profil.name}-{timezone.now().date()}-{secrets.token_urlsafe(2)}"
 
         if voucher_number > 200:
             raise HttpError(
@@ -319,7 +318,7 @@ class ClientService:
                 message="Aucun slug correspondant a ce profil."
             )
 
-        tickets = None
+        name = f"voucher_{profil.name}-{timezone.now().date()}-{secrets.token_urlsafe(2)}"
 
         codes = await sync_to_async(creer_tickets)(
             voucher_numbers=voucher_number,
@@ -350,7 +349,8 @@ class ClientService:
                 network = network,
                 number_voucher = voucher_number
             )
-            await groupe.clients.aadd(*codes)
+            clients = [client async for client in Client.objects.filter(code__in=codes)]
+            await groupe.clients.aadd(*clients)
 
             return {'status':'success','message':"la generation effecuteur avec success."}
 

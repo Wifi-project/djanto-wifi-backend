@@ -170,7 +170,7 @@ class GdmsOutInNetwork(GdmsBaseSchema):
     mac_address: str | None = None
 
 
-class GdmsOutSchemas(GdmsBaseSchema):
+class GdmsOutSchemas(GdmsOutInNetwork):
     network : NetworkOutSchemas
 
 
@@ -291,6 +291,50 @@ class InvitationOut(Schema):
     @staticmethod
     def resolve_invited_by_name(obj):
         return obj.invited_by.get_username if obj.invited_by else None
+
+
+#------------------- Personnalisation du portail hotspot -------------------#
+
+class HotspotCustomizationOut(Schema):
+    slug: str
+    title: str | None = None
+    description: str | None = None
+    background_color: str
+    text_color: str
+    image_url: str | None = None
+    status: str
+    admin_note: str | None = None
+    created_at: datetime
+    updated_at: datetime = Field(..., alias="update_at")
+
+    @staticmethod
+    def resolve_title(obj):
+        return obj.title or None
+
+    @staticmethod
+    def resolve_description(obj):
+        return obj.description or None
+
+    @staticmethod
+    def resolve_image_url(obj, context):
+        return context["request"].build_absolute_uri(obj.image.url) if obj.image else None
+
+
+class HotspotRequestAdminOut(HotspotCustomizationOut):
+    network_slug: str = Field(..., alias="network.slug")
+    network_name: str = Field(..., alias="network.name")
+    requested_by: str | None = None
+
+    @staticmethod
+    def resolve_requested_by(obj):
+        return obj.requested_by.get_username if obj.requested_by else None
+
+
+class HotspotRequestAdminListOut(Schema):
+    result: list[HotspotRequestAdminOut]
+    total: int
+    totalPage: int
+    currentPage: int
 
 
 #------------------- Permissions de l'utilisateur connecté -------------------#

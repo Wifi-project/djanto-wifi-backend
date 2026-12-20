@@ -149,12 +149,19 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 
+# Fichiers envoyés par les utilisateurs (logos hotspot), servis par config/urls.py
+MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_URL = '/media/'
+
 STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
 
 STATIC_URL = '/static/'
 
 # Compression et gestion du cache avec WhiteNoise
 STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
     "staticfiles": {
         "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },

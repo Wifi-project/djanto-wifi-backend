@@ -24,6 +24,7 @@ jwt-signing.pub
 *.pem
 celerybeat-schedule
 staticfiles
+media
 .github
 deploy
 .pre-commit-config.yaml

@@ -4,7 +4,10 @@ from app.users.models import User
 from ninja.errors import HttpError
 from http import HTTPStatus
 from app.utils.def_utils import  profil_duration,parse_mikrotik_rate
+import re
 import secrets
+from asgiref.sync import sync_to_async
+from django.core.exceptions import ValidationError
 from app.permissions.models import PermissionGroup
 from app.gdms.utils import PermissionGroupEnum
 from app.commone.email import send_mail_creation
@@ -176,47 +179,106 @@ async def delete_network_service(network:Network) -> Network:
 
 #--------------------- Gdms ---------------------------#
 
-async def create_gdms_service(data: dict[str, str | int], user: User, network: Network) -> Gdms:    
-    network_id = network.network_id
-    ssid_name = network.name
-    mac = data.get("mac", "")
+def normalize_mac(mac: str) -> str | None:
+    """Met une adresse MAC au format GWN (00:0B:82:AA:BB:CC), ou None si elle est invalide."""
+    digits = re.sub(r"[\s:.\-]", "", mac or "").upper()
+    if not re.fullmatch(r"[0-9A-F]{12}", digits):
+        return None
+    return ":".join(digits[i:i + 2] for i in range(0, 12, 2))
+
+
+async def _gwn_network_macs(network_id: int) -> set[str] | None:
+    """MAC (normalisées) des bornes de ce réseau sur GWN Cloud, ou None si GWN ne répond pas."""
+    macs = set()
+    page_num = 1
+    while True:
+        response = await gdms_service.device_list_aps(network_id=network_id, page_num=page_num, page_size=100)
+        if not response.get("status"):
+            return None
+        data = response.get("data") or {}
+        macs.update(normalize_mac(ap.get("mac")) for ap in data.get("result") or [])
+        if page_num >= (data.get("totalPage") or 1):
+            return macs - {None}
+        page_num += 1
+
+
+async def _check_network_devices(network: Network, macs: list[str]) -> tuple[list[str], set[str]]:
+    """
+    Vérifie que toutes les bornes demandées appartiennent à ce réseau : GWN ne contrôle que
+    le compte, commun à tous les réseaux. Renvoie (MAC demandées, MAC présentes sur GWN).
+    """
+    wanted = list(dict.fromkeys(normalize_mac(mac) for mac in macs or []))
+    if not wanted or None in wanted:
+        raise HttpError(status_code=HTTPStatus.BAD_REQUEST, message="Adresse MAC manquante ou invalide.")
+
+    on_gwn = await _gwn_network_macs(network.network_id)
+    if on_gwn is None:
+        raise HttpError(
+            status_code=HTTPStatus.BAD_GATEWAY,
+            message="Impossible de vérifier les bornes du réseau sur GWN Cloud, réessayez."
+        )
+    in_db = {normalize_mac(m) async for m in network.gdms_network.values_list("mac_address", flat=True)}
+    if any(mac not in on_gwn and mac not in in_db for mac in wanted):
+        raise HttpError(status_code=HTTPStatus.NOT_FOUND, message="Cette borne n'appartient pas à ce réseau.")
+    return wanted, on_gwn
+
+
+async def create_gdms_service(data: dict[str, str | int], user: User, network: Network) -> Gdms:
     password = data.get("password", "")
 
-    if not mac or not password:
+    if not data.get("mac") or not password:
         raise HttpError(
             status_code=HTTPStatus.BAD_REQUEST,
             message="Le MAC et le password sont obligatoires."
         )
 
-    if await Gdms.objects.filter(mac_address=mac).aexists():
+    mac = normalize_mac(data["mac"])
+    if not mac:
+        raise HttpError(
+            status_code=HTTPStatus.BAD_REQUEST,
+            message="Adresse MAC invalide (format attendu : 00:0B:82:AA:BB:CC)."
+        )
+
+    if await Gdms.objects.filter(mac_address__iexact=mac).aexists():
         raise HttpError(
             status_code=HTTPStatus.BAD_REQUEST,
             message="Erreur : Cette antenne/borne a déjà été ajoutée."
         )
 
-    gdms = await Gdms.objects.filter(network=network, mac_address=mac).afirst()
-    
-    if not gdms:
-        r_app_device = await gdms_service.device_add_ap(
-            network_id=network_id,
-            mac=mac,
-            password=password,
-            name=ssid_name
-        )
-    
-        if not r_app_device.get("status"):
-            raise HttpError(
-                status_code=HTTPStatus.BAD_REQUEST,
-                message=f"Une erreur est survenue lors de l'ajout de la borne AP : {r_app_device.get('data')}"
-            )
-    
-        gdms = await Gdms.objects.acreate(
-            **data, 
-            network=network,
-            gdms_site_id=network.site_id,  
-            device_add=True
+    # Construit et validé AVANT l'appel GWN : une donnée invalide ne doit pas laisser
+    # une borne ajoutée sur GWN Cloud mais absente de notre base.
+    gdms = Gdms(
+        network=network,
+        mac_address=mac,
+        password=password,
+        description=data.get("description"),
+        gdms_site_id=network.site_id,
+        device_add=True,
+    )
+    try:
+        await sync_to_async(gdms.clean_fields)()
+    except ValidationError as exc:
+        raise HttpError(
+            status_code=HTTPStatus.BAD_REQUEST,
+            message=f"Données invalides : {' '.join(exc.messages)}"
         )
 
+    response = await gdms_service.device_add_ap(
+        network_id=network.network_id,
+        mac=mac,
+        password=password,
+        name=network.name
+    )
+
+    # Borne déjà sur ce réseau côté GWN (ajout précédent interrompu avant l'enregistrement
+    # en base) : on l'enregistre au lieu de renvoyer une erreur.
+    if not response.get("status") and mac not in (await _gwn_network_macs(network.network_id) or ()):
+        raise HttpError(
+            status_code=HTTPStatus.BAD_REQUEST,
+            message=f"Une erreur est survenue lors de l'ajout de la borne AP : {response.get('data')}"
+        )
+
+    await gdms.asave()
     return gdms
 
 
@@ -240,12 +302,11 @@ async def list_device_service(network:Network,page_num:int=1,page_size:int=100):
 
 
 async def reboot_device_service(network:Network, data:dict[str,list[str]]) -> dict[str,str]:
-    network_id = network.network_id
-    mac = data.get('mac')
+    macs, _ = await _check_network_devices(network, data.get('mac'))
 
     response = await gdms_service.device_reboot_aps(
-        network_id=network_id,
-        mac_list=list(mac)
+        network_id=network.network_id,
+        mac_list=macs
     )
 
     if not response.get('status'):
@@ -257,18 +318,22 @@ async def reboot_device_service(network:Network, data:dict[str,list[str]]) -> di
     return {'status':'success', 'message': 'redemarrer avec success.'}
 
 
-async def delete_device_service(data:dict[str,list[str]]) -> dict[str,str]:
-    mac = data.get('mac')
+async def delete_device_service(network:Network, data:dict[str,list[str]]) -> dict[str,str]:
+    macs, on_gwn = await _check_network_devices(network, data.get('mac'))
 
-    response = await gdms_service.device_delete(
-        mac_list=mac
-    )
+    # Une borne déjà retirée de GWN mais restée en base est simplement nettoyée en base.
+    to_delete = [mac for mac in macs if mac in on_gwn]
+    if to_delete:
+        response = await gdms_service.device_delete(mac_list=to_delete)
 
-    if not response.get('status'):
-        raise HttpError(
-            status_code=HTTPStatus.BAD_REQUEST,
-            message=f"erreur de suppresssion {response.get('data')}"
-        )
+        if not response.get('status'):
+            raise HttpError(
+                status_code=HTTPStatus.BAD_REQUEST,
+                message=f"erreur de suppresssion {response.get('data')}"
+            )
+
+    ids = [gdms.pk async for gdms in network.gdms_network.all() if normalize_mac(gdms.mac_address) in macs]
+    await Gdms.objects.filter(pk__in=ids).adelete()
 
     return {'status': 'success', 'message': 'suppression effectuer avec success.'}
 

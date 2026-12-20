@@ -76,6 +76,10 @@ Permission codes are defined in `app/permissions/enum_permissions.py` (`Permissi
 
 **Owner invitations (`gdms/invitations.py`):** `POST /gdms/{slug}/owner/add/` no longer adds an existing user. It creates a `NetworkInvitation` (one pending per network+user, 7-day TTL), which the user accepts or declines via `/gdms/invitations/...`. Accepting creates the `NetworkOwner` with the `gerant-network` group.
 
+**Devices (`gdms/services.py`):** adding a device already on the same GWN network but missing from the DB recovers it. Delete/reboot first check that every MAC belongs to the network, because GWN only checks the account. Adding a device in the Django admin goes through the same `create_gdms_service`; deleting there only removes the DB row.
+
+**Hotspot customization (`gdms/hotspot.py`):** managers send a portal customization request (one pending per network, logo re-encoded to WebP under `media/hotspot/`). Staff copy it to GDMS by hand and set its status in the Django admin.
+
 **Signup:** `POST /api/users/register/` is public and always creates an inactive `OWNERMICROTIK` user, then emails an activation link without the password.
 
 **Celery:** `config/celery.py` (app name `config`). Only `app.subscriptions.tasks` and `app.commone.tasks` (async email) are live; `clients/tasks.py` and `gdms/tasks.py` are commented out, as is the beat schedule. Tasks use explicit `name=` strings in `@shared_task`.

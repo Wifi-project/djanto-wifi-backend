@@ -42,6 +42,7 @@ services:
     volumes:
       - ./jwt-signing.pem:/app/jwt-signing.pem:ro
       - ./jwt-signing.pub:/app/jwt-signing.pub:ro
+      - media-data:/app/media
     depends_on:
       db:
         condition: service_healthy
@@ -114,5 +115,6 @@ networks:
 volumes:
   postgres-data:
   rabbitmq-data:
+  media-data:
   caddy_data:
   caddy_config:

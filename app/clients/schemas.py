@@ -105,7 +105,7 @@ class PaginatedResponseVoucherInGroupSchema(Schema):
 
 class VoucherIn(Schema):
     profil_slug: str
-    voucher_number : int = Field(le=200, description="maximum 200")
+    voucher_number : int = Field(ge=1, le=200, description="entre 1 et 200")
 
 
 class VoucherCreateResponse(Schema):

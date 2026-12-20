@@ -1,4 +1,6 @@
-from ninja import Router
+from typing import Literal
+from ninja import File, Form, Query, Router
+from ninja.files import UploadedFile
 from app.users.models import User
 from ninja.pagination import paginate,LimitOffsetPagination
 from typing import List
@@ -58,10 +60,13 @@ from app.gdms.schemas import (
 
     ResponseStatus,
     InvitationOut,
+    HotspotCustomizationOut,
+    HotspotRequestAdminListOut,
     MyNetworkPermissionsOut,
 
     NetworkWithProfil,
 )
+from app.gdms.hotspot import create_request, latest_request, list_requests
 from app.gdms.invitations import (
     cancel_invitation,
     invite_owner,
@@ -245,7 +250,7 @@ async def reboot_gdms(request,network_slug:str, data:GdmsRebootSchemas) -> dict[
 )
 async def delete_device(request,network_slug:str,data:GdmsRebootSchemas) -> dict[str,str]:
 
-    return await delete_device_service(data.model_dump())
+    return await delete_device_service(network=request.network, data=data.model_dump())
 
 
 @gdms.patch(
@@ -534,6 +539,68 @@ def accept_network_invitation(request, invitation_slug: str):
         )
 def decline_network_invitation(request, invitation_slug: str):
     return respond_invitation(request.user, invitation_slug, accept=False)
+
+
+#-------------------- PERSONNALISATION DU PORTAIL HOTSPOT --------------------#
+
+@gdms.get(
+        "/hotspot/customization/list/",
+        tags=["Hotspot"],
+        response=HotspotRequestAdminListOut,
+        auth=PermissionsChecker(),
+        summary="Toutes les demandes de personnalisation (admin)",
+        )
+def list_hotspot_requests(
+    request,
+    page_num: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    search: str = "",
+    status: Literal["pending", "applied", "rejected"] | None = None,
+):
+    user = request.user
+    if not user.is_superuser and user.user_type not in [User.ADMIN, User.OWNERSYSTEME]:
+        raise HttpError(403, "Permission refusée")
+    return list_requests(page_num=page_num, page_size=page_size, search=search, status=status)
+
+
+@gdms.get(
+        "/{network_slug}/hotspot/customization/",
+        tags=["Hotspot"],
+        response=HotspotCustomizationOut,
+        auth=PermissionsChecker(owner=True, has_subscription=True),
+        summary="Dernière demande de personnalisation du réseau (404 si aucune)",
+        )
+def get_hotspot_request(request, network_slug: str):
+    return latest_request(request.network)
+
+
+@gdms.post(
+        "/{network_slug}/hotspot/customization/",
+        tags=["Hotspot"],
+        response={201: HotspotCustomizationOut},
+        auth=PermissionsChecker(owner=True, has_subscription=True),
+        summary="Demander une personnalisation du portail de connexion",
+        )
+def send_hotspot_request(
+    request,
+    network_slug: str,
+    title: str = Form(""),
+    description: str = Form(""),
+    background_color: str = Form(""),
+    text_color: str = Form(""),
+    remove_image: bool = Form(False),
+    image: UploadedFile | None = File(None),
+):
+    return 201, create_request(
+        network=request.network,
+        user=request.user,
+        title=title,
+        description=description,
+        background_color=background_color,
+        text_color=text_color,
+        image=image,
+        remove_image=remove_image,
+    )
 
 
 @gdms.patch(

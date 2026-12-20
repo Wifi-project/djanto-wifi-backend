@@ -37,7 +37,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # ✅ UID/GID explicites alignés sur l'utilisateur hôte (djanto = 1001)
 RUN groupadd -g 1001 app && useradd -u 1001 -g app -m app \
-    && mkdir -p ${APP_HOME} \
+    && mkdir -p ${APP_HOME}/media \
     && chown -R app:app ${APP_HOME}
 
 WORKDIR ${APP_HOME}
