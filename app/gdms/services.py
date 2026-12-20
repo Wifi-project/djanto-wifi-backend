@@ -569,7 +569,7 @@ def remove_owner_service(network:Network, email:str) -> dict:
     if not user:
         raise HttpError(
             status_code=HTTPStatus.BAD_REQUEST,
-            message="Aucun utilisateur associer à ce slug."
+            message="Aucun utilisateur associer à ce mail."
         )
     NetworkOwner.objects.filter(
         network=network,
