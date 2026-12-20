@@ -197,6 +197,16 @@ class ResponseStatus(Schema):
     message: str
 
 
+class DeviceStatusOutSchema(Schema):
+    """État en direct d'une borne sur GWN Cloud."""
+    status: str
+    message: str
+    mac: str
+    name: str | None = None
+    online: bool
+    clients: int = 0
+
+
 #---------------- SSID -----------------------
 class SsidOutSchema(Schema):
     """Un SSID (réseau WiFi) tel que retourné par l'API."""

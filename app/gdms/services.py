@@ -301,6 +301,40 @@ async def list_device_service(network:Network,page_num:int=1,page_size:int=100):
 
 
 
+async def check_device_online_service(network: Network, mac: str) -> dict[str, str | bool | int | None]:
+    """Dit si une borne du réseau est en ligne, d'après son `status` lu en direct sur GWN Cloud (1 = en ligne)."""
+    wanted = normalize_mac(mac)
+    if not wanted:
+        raise HttpError(status_code=HTTPStatus.BAD_REQUEST, message="Adresse MAC manquante ou invalide.")
+
+    page_num = 1
+    while True:
+        response = await gdms_service.device_list_aps(network_id=network.network_id, page_num=page_num, page_size=100)
+        if not response.get("status"):
+            raise HttpError(
+                status_code=HTTPStatus.BAD_GATEWAY,
+                message=f"Impossible de lire l'état de la borne sur GWN Cloud : {response.get('data')}"
+            )
+        data = response.get("data") or {}
+        ap = next((a for a in data.get("result") or [] if normalize_mac(a.get("mac")) == wanted), None)
+        if ap:
+            break
+        if page_num >= (data.get("totalPage") or 1):
+            raise HttpError(status_code=HTTPStatus.NOT_FOUND, message="Cette borne n'appartient pas à ce réseau.")
+        page_num += 1
+
+    online = ap.get("status") == 1
+    name = ap.get("name") or None
+    return {
+        "status": "success" if online else "failed",
+        "message": f"La borne '{name or wanted}' est {'en ligne' if online else 'hors ligne'}.",
+        "mac": wanted,
+        "name": name,
+        "online": online,
+        "clients": (ap.get("clients") or 0) if online else 0,
+    }
+
+
 async def reboot_device_service(network:Network, data:dict[str,list[str]]) -> dict[str,str]:
     macs, _ = await _check_network_devices(network, data.get('mac'))
 

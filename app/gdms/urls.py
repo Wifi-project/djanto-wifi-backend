@@ -19,6 +19,7 @@ from app.gdms.services import (
     create_gdms_service,
     reboot_device_service,
     list_device_service,
+    check_device_online_service,
     delete_device_service,
     ssid_update_service,
     ssid_list_service,
@@ -49,6 +50,7 @@ from app.gdms.schemas import (
     GdmsInSchemas,
     GdmsRebootSchemas,
     ApListOutSchema,
+    DeviceStatusOutSchema,
     GdmsDeviceBlockSchemas,
     SsidListOutSchema,
     SsiIsolationSchemas,
@@ -227,6 +229,17 @@ async def list_device(request,network_slug:str,page_num:int=1,page_size:int=100)
         page_size=page_size,
         page_num=page_num
     )
+
+
+@gdms.get(
+    '/device/check/connexion/{network_slug}/',
+    tags=["GDMS"],
+    response=DeviceStatusOutSchema,
+    auth=PermissionsChecker(permissions=[PermissionsEnum.GDMS_READ], owner=True, has_subscription=True),
+    description="vérifier si une borne est en ligne ou hors ligne à partir de son adresse MAC"
+)
+async def check_device_online(request, network_slug: str, mac: str) -> dict:
+    return await check_device_online_service(network=request.network, mac=mac)
 
 
 @gdms.post(
