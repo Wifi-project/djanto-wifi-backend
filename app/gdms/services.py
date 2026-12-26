@@ -326,9 +326,7 @@ async def check_device_online_service(network: Network, mac: str) -> dict[str, s
     online = ap.get("status") == 1
     name = ap.get("name") or None
 
-    gdms = Gdms.objects.filter(mac_address=mac, network=network).first()
-    gdms.is_online = True if online else False
-    gdms.save(update_fields=['is_online'])
+    await Gdms.objects.filter(mac_address=wanted, network=network).aupdate(is_online=online)
 
     return {
         "status": "success" if online else "failed",
@@ -704,7 +702,7 @@ def delete_profil_service(network: Network, profil_slug: str) -> dict:
             message="Aucun profil correspondant à ce slug."
         )
     
-    profil.is_active = Status.DISABLE
+    profil.status = Status.DISABLE
     profil.save(update_fields=['status'])
         
     return {"status": "success", "message": "Profil supprimé avec succès."}

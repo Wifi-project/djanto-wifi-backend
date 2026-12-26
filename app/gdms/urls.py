@@ -5,7 +5,8 @@ from app.users.models import User
 from ninja.pagination import paginate,LimitOffsetPagination
 from typing import List
 from ninja.errors import HttpError
-from app.gdms.models import Network,NetworkOwner,Gdms,Profil
+from app.gdms.models import Network,NetworkOwner,Gdms,Profil,Status
+from django.db.models import Prefetch
 
 
 from app.gdms.services import (
@@ -153,10 +154,18 @@ def list_network(request) -> list[Network]:
         description="afficher detail d'un reseau network,")
 def retrieve_network(request, network_slug):
     user = request.user
+    qs = (
+        Network.objects
+        .prefetch_related(Prefetch('profils', queryset=Profil.objects.filter(status=Status.ACTIVE)))
+        .filter(slug=network_slug)
+        )
+
     if user.user_type in [User.ADMIN, User.OWNERSYSTEME]:
-        network = Network.objects.filter(slug=network_slug).first()
+        network = qs.first()
     else:
-        network = Network.objects.filter(slug=network_slug,owners=user).first()
+        network = qs.filter(owners=user).first()
+    if network is None:
+        raise HttpError(404, "Réseau introuvable.")
     return network
 
 
@@ -185,7 +194,13 @@ async def delete_network(request,network_slug:str) -> dict[str,str]:
 
 )
 def network_ssid(request,ssid_name):
-    network = Network.objects.prefetch_related('profils').filter(slug=ssid_name).first()
+    # Le portail ne propose que les forfaits actifs.
+    network = (
+        Network.objects
+        .prefetch_related(Prefetch('profils', queryset=Profil.objects.filter(status=Status.ACTIVE)))
+        .filter(slug=ssid_name)
+        .first()
+    )
 
     if not network:
         raise HttpError(

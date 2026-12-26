@@ -60,7 +60,7 @@ class TransactionOut(Schema):
 
 class ClientLogTransactions(Schema):
     phone_number: str | None = None
-    code_username: str | None = None
+    code: str | None = None
     profil_name: str | None = None
     amount: Decimal = Decimal("0")
     sms_send: bool = False
@@ -82,6 +82,12 @@ class TransactionOutIntransaction(Schema):
 
     class Config:
         from_attributes = True
+
+    @staticmethod
+    def resolve_client_transactions(obj):
+        # Relation inverse (FK Client.transaction) : un achat livre un seul voucher.
+        clients = list(obj.client_transactions.all())
+        return clients[0] if clients else None
 
 
 class TransactionVoucherListOut(Schema):

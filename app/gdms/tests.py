@@ -126,3 +126,86 @@ class GdmsServiceTests(SimpleTestCase):
     async def test_create_vouchers_default_duration_is_not_shared(self):
         await self.service.create_vouchers(network_id=1, upRate=1, downRate=1)
         self.assertEqual(self.sent()[1]["effectDurationMap"], {"d": 0, "h": 0, "m": 30})
+
+
+class SsidChangeTests(SimpleTestCase):
+    """ssid/update remplace toute la configuration : bornes, nom et portail doivent être renvoyés."""
+
+    def setUp(self):
+        self.service = GdmsService()
+        self.service.secret_key = "secret-de-test"
+        self.ssid = {
+            "id": 7, "ssidName": "Karim WiFi zone", "ssidRemark": None, "wifiEnabled": 1,
+            "portalEnabled": 1, "securityMode": 4, "macFilteringEnabled": 0, "clientIsolationEnabled": 1,
+        }
+        self.config = {
+            "ssidEncryption": 4, "ssidPortalPolicy": 46905, "ssidPortalEnable": None,
+            "ssidIsolationMode": "radio", "ssid11K": None, "ssidMcastToUcast": 2,
+        }
+        self.aps = ok({"result": [{"mac": "AA"}, {"mac": "BB"}]})
+        self.updates = []
+
+        async def post(url, payload, **kwargs):
+            if "/ssid/list" in url:
+                return ok({"result": [self.ssid]})
+            if "/ssid/configuration" in url:
+                return ok({"configuration": json.dumps(self.config)})
+            if "/ap/list" in url:
+                return self.aps
+            self.updates.append((url, json.loads(payload)))
+            return ok()
+
+        patch("app.gdms.api_gdms.get_data", new=AsyncMock(return_value=TOKEN_OK)).start()
+        patch("app.gdms.api_gdms.post_data", new=post).start()
+        self.addCleanup(patch.stopall)
+
+    async def test_block_only_switches_the_ssid_off(self):
+        result = await self.service.block_unblock_ssid(1, 7, "AUTRE NOM", block=True)
+
+        self.assertTrue(result["status"])
+        (url, payload), = self.updates
+        self.assertIn("/ssid/update", url)
+        self.assertEqual(payload["ssidEnable"], 0)
+        self.assertEqual(payload["bindMacs"], ["AA", "BB"])
+        self.assertEqual(payload["ssidSsid"], "Karim WiFi zone")
+        self.assertEqual((payload["ssidPortalEnable"], payload["ssidPortalPolicy"]), ("1", "46905"))
+        self.assertEqual((payload["ssidIsolation"], payload["ssidIsolationMode"]), (1, 0))
+        self.assertEqual((payload["ssid11K"], payload["ssidMcastToUcast"]), (1, 2))
+
+    async def test_unblock_rebinds_the_access_points_and_keeps_the_portal(self):
+        self.ssid["wifiEnabled"] = 0
+        await self.service.block_unblock_ssid(1, "7", block=False)
+
+        payload = self.updates[0][1]
+        self.assertEqual(payload["ssidEnable"], 1)
+        self.assertEqual(payload["bindMacs"], ["AA", "BB"])
+        self.assertEqual(payload["ssidPortalEnable"], "1")
+
+    async def test_rename_and_isolation_keep_the_access_points(self):
+        await self.service.update_ssid(1, 7, new_name="Nouveau")
+        await self.service.set_client_isolation(1, 7, enable=False)
+
+        rename, isolation = (p for _, p in self.updates)
+        self.assertEqual((rename["ssidSsid"], rename["ssidEnable"]), ("Nouveau", 1))
+        self.assertEqual((isolation["ssidSsid"], isolation["ssidIsolation"]), ("Karim WiFi zone", 0))
+        self.assertEqual(rename["bindMacs"], isolation["bindMacs"])
+        self.assertEqual(rename["bindMacs"], ["AA", "BB"])
+
+    async def test_network_without_access_point(self):
+        self.aps = ok("")
+        self.assertTrue((await self.service.block_unblock_ssid(1, 7))["status"])
+        self.assertEqual(self.updates[0][1]["bindMacs"], [])
+
+    async def test_nothing_is_written_when_the_state_is_unreadable(self):
+        self.aps = {"status": "failled", "message": "timeout"}
+        self.assertFalse((await self.service.block_unblock_ssid(1, 7))["status"])
+
+        self.aps = ok("")
+        self.config["ssidPortalPolicy"] = None
+        self.assertFalse((await self.service.block_unblock_ssid(1, 7, block=False))["status"])
+
+        self.config.update(ssidPortalPolicy=1, ssidEncryption=3)  # protégé, clé absente
+        self.assertFalse((await self.service.block_unblock_ssid(1, 7))["status"])
+
+        self.assertFalse((await self.service.block_unblock_ssid(1, 999))["status"])
+        self.assertEqual(self.updates, [])

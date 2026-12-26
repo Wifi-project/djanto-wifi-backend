@@ -26,8 +26,8 @@ class DashboardTests(TestCase):
         self.tx(self.other, TransactionType.VOUCHER_PURCHASE, TransactionStatus.COMPLETED, "5000")
         self.tx(self.network, TransactionType.SUBSCRIPTION, TransactionStatus.COMPLETED, "15000")
         self.tx(None, TransactionType.CONFIGURATION, TransactionStatus.COMPLETED, "950000")
-        Client.objects.create(network=self.network, profil=self.profil, code_username="v", code_password="v")
-        Client.objects.create(network=self.network, profil=self.profil, code_username="w", code_password="w", buy=True)
+        Client.objects.create(network=self.network, profil=self.profil, code="v", status=Client.VALIDE)
+        Client.objects.create(network=self.network, profil=self.profil, code="w", status=Client.BUY)
         w = Withdrawal.objects.create(
             network=self.network, user=self.user, amount=Decimal("10000"), commission_rate=Decimal("15"),
             commission_amount=Decimal("1500"), net_amount=Decimal("8500"), phone_number="620000000",

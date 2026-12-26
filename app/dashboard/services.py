@@ -96,8 +96,8 @@ def network_dashboard(network: Network, date_from: date | None = None, date_to: 
             processing_amount=_sum("amount", processing),
         ),
         "vouchers": Client.objects.filter(network=network).aggregate(
-            available=Count("id", filter=Q(buy=False)),
-            sold=Count("id", filter=Q(buy=True)),
+            available=Count("id", filter=Q(status=Client.VALIDE)),
+            sold=Count("id", filter=Q(status=Client.BUY)),
         ),
         "sales_by_day": [
             {"date": d, "amount": amount}

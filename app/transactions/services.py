@@ -47,7 +47,7 @@ def log_transactions_for_owner_network(
     qs = Transaction.objects.filter(
         network=network,
         type__in=[TransactionType.VOUCHER_PURCHASE],
-    ).order_by('-created_at')
+    ).prefetch_related('client_transactions').order_by('-created_at')
 
     if search:
         qs = qs.filter(phone_number__icontains=search)   

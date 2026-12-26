@@ -171,7 +171,9 @@ def webhook_task(self,event_type, webhook_data: dict):
         with db_transaction.atomic():
             transaction = (
                 Transaction.objects
-                .select_for_update()
+                # of=("self",) : on ne verrouille que la transaction. Postgres refuse FOR UPDATE
+                # sur le côté nullable d'un LEFT JOIN (category/network/profil peuvent être nuls).
+                .select_for_update(of=("self",))
                 .filter(transaction_id=transaction_id)
                 .select_related("category", "network", "profil")
                 .first()

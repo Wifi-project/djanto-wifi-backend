@@ -1,5 +1,5 @@
 from enum import Enum
-from datetime import datetime
+from datetime import date, datetime
 from ninja.schema import Schema,Field
 from uuid import UUID
 from decimal import Decimal
@@ -65,8 +65,21 @@ class VoucherSchema(Schema):
     availableVoucherNum: int
     usageLimitType: int
     
+
+class VoucherGroupDbList(Schema):
+    slug: str
+    name: str 
+    number_voucher: int
+    created_at: date
+
+    class Config:
+        from_attributes=True
+
 class VoucherGroupListResponseSchema(Schema):
-    result: List[VoucherSchema]
+    result: List[VoucherGroupDbList]
+    total: int
+    totalPage: int
+    currentPage: int
 
     class Config:
         from_attributes=True
@@ -93,8 +106,24 @@ class DetailVoucherInGourpSchema(Schema):
     usageLimitType: int
 
 
+class VoucherDbOut(Schema):
+    slug: str
+    code: Optional[str] = None
+    group_name: Optional[str] = None
+    groupid: Optional[int] = None
+    limit_uptime: str
+    profil_name: str
+    amount: Decimal = Decimal("0")
+    shared_users: int = 1
+    generate: str                      
+    sms_send: bool = False
+    status: str                        
+
+    class Config:
+        from_attributes = True   
+
 class PaginatedResponseVoucherInGroupSchema(Schema):
-    result: List[DetailVoucherInGourpSchema]
+    result: List[VoucherDbOut]
     total: int
     totalPage: int
     currentPage: int
@@ -103,9 +132,12 @@ class PaginatedResponseVoucherInGroupSchema(Schema):
         from_attributes=True
 
 
+
+
 class VoucherIn(Schema):
     profil_slug: str
-    voucher_number : int = Field(ge=1, le=200, description="entre 1 et 200")
+    voucher_format : int = Field(default=2, lte=2, ge=0)
+    voucher_number : int = Field(ge=1, le=1000, description="entre 1 et 1000")
 
 
 class VoucherCreateResponse(Schema):
@@ -124,14 +156,14 @@ class ClientItemSchema(Schema):
     name: str | None = None
     ipv4: str
     ipv6: str
-    channel: int
-    channelClass: int
+    channel: int | None
+    channelClass: int | None
     totalBytes: int
     txBytes: int
     rxBytes: int
-    rssi: int
-    txRate: int
-    rxRate: int
+    rssi: int | None
+    txRate: int | None
+    rxRate: int | None
     apId: str
     ssidId: int
     ssid: str
@@ -140,7 +172,7 @@ class ClientItemSchema(Schema):
     dhcpManufacture: str
     dhcpOs: str
     block: int
-    vlanId: str
+    vlanId: str | None
     lastSeen: str
     firstSeen: str
 
@@ -185,8 +217,8 @@ class ClientBlockedOutSchemas(Schema):
 
 
 
-class GroupIdForDelete(Schema):
-    group_id: list[int]
+# class GroupIdForDelete(Schema):
+#     group_id: list[int]
 
 
 

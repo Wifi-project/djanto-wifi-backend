@@ -82,10 +82,10 @@ class FailuresTests(TestCase):
         self.failed = self.purchase(TransactionStatus.FAILED)
         self.no_voucher = self.purchase(TransactionStatus.COMPLETED)
         self.sms_not_sent = self.purchase(TransactionStatus.COMPLETED)
-        Client.objects.create(network=self.network, profil=self.profil, code_username="A", code_password="A", buy=True,
+        Client.objects.create(network=self.network, profil=self.profil, code="A", status=Client.BUY,
                               transaction=self.sms_not_sent)
         delivered = self.purchase(TransactionStatus.COMPLETED)
-        Client.objects.create(network=self.network, profil=self.profil, code_username="B", code_password="B", buy=True,
+        Client.objects.create(network=self.network, profil=self.profil, code="B", status=Client.BUY,
                               sms_send=True, transaction=delivered)
         self.purchase(TransactionStatus.FAILED, network=self.other)
 
@@ -121,7 +121,7 @@ class FailuresTests(TestCase):
     @patch(SMS, new_callable=AsyncMock, return_value={"status": "success"})
     def test_redeliver_assigns_stock_voucher(self, sms):
         # Ticket en stock : même profil que l'achat, validé, généré par le système.
-        Client.objects.create(network=self.network, profil=self.profil, code_username="S", code_password="S",
+        Client.objects.create(network=self.network, profil=self.profil, code="S",
                               status=Client.VALIDE, generate=Client.SYSTEME)
         result = redeliver_voucher(self.no_voucher.slug)
         self.assertTrue(result["voucher_assigned"] and result["sms_sent"])

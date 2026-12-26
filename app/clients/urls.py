@@ -13,7 +13,8 @@ from app.clients.schemas import (
     ClientPaginatedResponseSchema,
     SessionPaginatedResponseSchema,
     ClientBlockedOutSchemas,
-    GroupIdForDelete,
+    
+
 
 )
 from app.permissions.checker import PermissionsChecker
@@ -72,55 +73,57 @@ async def create_voucher(request,data:VoucherIn, network_slug:str):
     return await ClientService.create_voucher_service(
         network=request.network,
         profil_slug=data.profil_slug,
-        voucher_number=data.voucher_number
+        voucher_number=data.voucher_number,
+        voucher_format = data.voucher_format,
+        user = request.user
     )
 
 
 @client_router.get(
-        "/{network_slug}/list-voucher-in-group/{group_id}/",
+        "/{network_slug}/list-voucher-in-group/{group_slug}/",
         auth=PermissionsChecker(permissions=[PermissionsEnum.CLIENT_READ], owner=True, has_subscription=True),
         response=PaginatedResponseVoucherInGroupSchema,
         description="la liste des vouchers dans le group"
         )
-async def list_vouchers(request,network_slug:str,page_num:int,page_size:int,group_id:int,search:str | None = None):
+async def list_vouchers(request,network_slug:str,group_slug:str,page_num:int=1,page_size:int=10,search:str | None = None):
     network = request.network
 
     return await ClientService.list_voucher_in_group_service(
         network=network,
-        group_id=group_id,
+        group_slug=group_slug,
         search=search,
         page_size=page_size,
         page_num=page_num
     )
 
 
+# @client_router.delete(
+#         '/{network_slug}/delete-voucher/{voucher_id}',
+#         auth=PermissionsChecker(permissions=[PermissionsEnum.CLIENT_DELETE], owner=True, has_subscription=True),
+#         response=ClientBlockedOutSchemas,
+#         description="supprimer un voucher"
+#         )
+# async def delete_voucher(request,network_slug,voucher_id:int):
+#     network = request.network
+
+#     return await ClientService.delete_voucher_service(
+#         network=network,
+#         voucher_id=voucher_id
+#     )
+
+
 @client_router.delete(
-        '/{network_slug}/delete-voucher/{voucher_id}',
-        auth=PermissionsChecker(permissions=[PermissionsEnum.CLIENT_DELETE], owner=True, has_subscription=True),
-        response=ClientBlockedOutSchemas,
-        description="supprimer un voucher"
-        )
-async def delete_voucher(request,network_slug,voucher_id:int):
-    network = request.network
-
-    return await ClientService.delete_voucher_service(
-        network=network,
-        voucher_id=voucher_id
-    )
-
-
-@client_router.delete(
-        '/{network_slug}/delete-group-voucher/',
+        '/{network_slug}/delete-group-voucher/{group_slug}/',
         auth=PermissionsChecker(permissions=[PermissionsEnum.CLIENT_GROUP_DELETE], owner=True, has_subscription=True),
         response=ClientBlockedOutSchemas,
         description="supprimer le group de voucher"
         )
-async def delete_voucher_group(request,network_slug,group_id:GroupIdForDelete):
+async def delete_voucher_group(request,network_slug:str,group_slug:str):
     network = request.network
 
     return await ClientService.delete_voucher_group_service(
         network=network,
-        group_id=group_id.group_id
+        group_slug=group_slug
     )
 
 

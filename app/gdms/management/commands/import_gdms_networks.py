@@ -23,7 +23,7 @@ class Command(BaseCommand):
         print("la migration des donnees.")
 
         user,_ = User.objects.get_or_create(
-            email = "sekou0sire@gmail.com",
+            email = "fode.dounoh.5@gmail.com",
             defaults={
                 "first_name": "Sekou",
                 "last_name": "Camara",

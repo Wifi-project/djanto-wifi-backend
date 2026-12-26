@@ -543,75 +543,146 @@ class GdmsService(BaseService):
         return await self.send_request(url=self.urls(url="ssid_delete"), payload={"id": ssid_id}, action="ssid")
 
 
+    # Réglages renvoyés à chaque ssid/update : GWN met à null ceux qu'on omet.
+    # La valeur est celle d'un SSID sain, utilisée seulement si GWN n'en a plus.
+    SSID_DEFAULTS = {
+        "ssidSsidHidden": 0,
+        "ssidBridgeEnable": 0,
+        "ssidClientIPAssignment": 0,
+        "ssidVoiceEnterprise": 0,
+        "ssid11V": 1,
+        "ssid11R": 0,
+        "ssid11K": 1,
+        "ssidDtimPeriod": 1,
+        "ssidMcastToUcast": 0,
+        "ssidProxyarp": 1,
+        "ssidStaIdleTimeout": 300,
+        "ssidBms": 0,
+    }
+    # ssid/configuration renvoie un libellé, ssid/update attend un nombre.
+    SSID_ISOLATION_MODES = {"radio": 0, "internet": 1, "gateway": 2}
+    SSID_OPEN = 4
+
+    async def _network_macs(self, network_id: int) -> list[str] | None:
+        """MAC de toutes les bornes du réseau, ou None si GWN n'a pas répondu."""
+        macs, page_num, page_size = [], 1, 100
+        while True:
+            res = await self.device_list_aps(network_id, page_num=page_num, page_size=page_size)
+            if not res.get("status"):
+                return None
+            data = res.get("data")  # "" quand le réseau n'a aucune borne
+            items = data if isinstance(data, list) else (data.get("result") or []) if isinstance(data, dict) else []
+            macs += [ap["mac"] for ap in items if ap.get("mac")]
+            if len(items) < page_size:
+                return macs
+            page_num += 1
+
+    async def _change_ssid(self, network_id: int, ssid_id: int, **changes) -> dict:
+        """
+        Modifie seulement `changes` sur un SSID, en renvoyant tout le reste à l'identique.
+
+        ssid/update remplace la configuration : `bindMacs: []` détache toutes les bornes (elles
+        n'émettent plus) et les réglages omis passent à null. On relit donc l'état réel avant d'écrire,
+        et on n'écrit rien si la lecture échoue.
+        """
+        ssids = await self.list_network_ssids(network_id, page_size=100)
+        if not ssids.get("status"):
+            return ssids
+        items = (ssids.get("data") or {}).get("result") or []
+        ssid = next((s for s in items if str(s.get("id")) == str(ssid_id)), None)
+        if not ssid:
+            return self.response(data="SSID introuvable sur ce réseau : rien n'a été modifié.", status=False)
+
+        res = await self.get_ssid_configuration(ssid_id)
+        if not res.get("status"):
+            return res
+        config = (res.get("data") or {}).get("configuration") or {}
+        if isinstance(config, str):
+            config = json.loads(config)
+
+        macs = await self._network_macs(network_id)
+        if macs is None:
+            return self.response(data="Bornes du réseau illisibles : SSID non modifié.", status=False)
+
+        encryption = config.get("ssidEncryption")
+        if encryption is None:
+            encryption = ssid.get("securityMode")
+        wpa_key = config.get("ssidWpaKey") or ""
+        if encryption != self.SSID_OPEN and not wpa_key:
+            # Envoyer une clé vide transformerait un SSID protégé en réseau ouvert.
+            return self.response(data="SSID protégé dont la clé est illisible : rien n'a été modifié.", status=False)
+
+        payload = {
+            "id": ssid_id,
+            "networkId": network_id,
+            "ssidSsid": ssid.get("ssidName"),
+            "ssidRemark": ssid.get("ssidRemark") or "",
+            "ssidEnable": ssid.get("wifiEnabled"),
+            "ssidEncryption": encryption,
+            "ssidWepKey": config.get("ssidWepKey") or "",
+            "ssidWpaKey": wpa_key,
+            "bindMacs": macs,
+            "ssidTimedClientPolicy": config.get("ssidTimedClientPolicy") or 0,
+            "ssidIsolation": ssid.get("clientIsolationEnabled") or 0,
+            "ssidMacFiltering": ssid.get("macFilteringEnabled") or 0,
+        }
+        for field, default in self.SSID_DEFAULTS.items():
+            value = config.get(field)
+            payload[field] = default if value is None else value
+
+        mode = config.get("ssidIsolationMode")
+        if payload["ssidIsolation"] and mode is not None:
+            payload["ssidIsolationMode"] = self.SSID_ISOLATION_MODES.get(mode, mode)
+
+        # Le portail se lit dans ssid/list : la configuration le met à null sur un SSID désactivé.
+        if ssid.get("portalEnabled"):
+            if not config.get("ssidPortalPolicy"):
+                return self.response(data="Portail captif illisible : SSID non modifié.", status=False)
+            payload["ssidPortalEnable"] = "1"
+            payload["ssidPortalPolicy"] = str(config["ssidPortalPolicy"])
+
+        payload.update(changes)
+        return await self.send_request(url=self.urls(url="ssid_update"), payload=payload, action="ssid")
+
+
     async def update_ssid(
         self,
         network_id: int,
         ssid_id: int,
         new_name: str | None = None,
         current_ssid_name: str = "",
-    ) -> str:
-        url = self.urls(url="ssid_update")
-        ssid_name = new_name or current_ssid_name
-
-        payload = {
-            "id": ssid_id,
-            "ssidSsid": ssid_name,
-            "ssidWepKey": "",
-            "ssidWpaKey": "",
-            "bindMacs": [],
-            "ssidTimedClientPolicy": 0,
-            "networkId": network_id,
-        }
-
-        return await self.send_request(url=url, payload=payload,action="ssid")
+    ) -> dict:
+        """Renomme un SSID."""
+        name = new_name or current_ssid_name
+        return await self._change_ssid(network_id, ssid_id, **({"ssidSsid": name} if name else {}))
 
 
     async def block_unblock_ssid(
         self,
         network_id: int,
         ssid_id: int,
-        current_ssid_name: str,
+        current_ssid_name: str = "",
         block: bool = True,
-        ssid_remark: str = "",
-    ) -> str:
-        url = self.urls(url="ssid_update")
-        
-        payload = {
-            "id": ssid_id,
-            "networkId": network_id,
-            "ssidSsid": current_ssid_name,
-            "ssidRemark": ssid_remark,
-            "ssidEnable": 0 if block else 1,
-            "ssidWepKey": "",      
-            "ssidWpaKey": "",      
-            "bindMacs": [],        
-            "ssidTimedClientPolicy": 0, 
-        }
-        
-        return await self.send_request(url=url, payload=payload, action="ssid")
+    ) -> dict:
+        """
+        Coupe ou rétablit un SSID, sans toucher à son nom, ses bornes ni son portail.
+        Le déblocage rattache toutes les bornes du réseau, même détachées par un ancien blocage.
+        `current_ssid_name` n'est plus utilisé : le nom réel est relu sur GWN.
+        """
+        return await self._change_ssid(network_id, ssid_id, ssidEnable=0 if block else 1)
 
 
     async def set_client_isolation(
         self,
         network_id: int,
         ssid_id: int,
-        ssid_name: str,
+        ssid_name: str = "",
         enable: bool = True,
-    ) -> str:
-        url = self.urls(url="ssid_update")
-        payload = {
-            "id": ssid_id,
-            "ssidSsid": ssid_name,
-            "ssidWepKey": "",
-            "ssidWpaKey": "",
-            "bindMacs": [],
-            "ssidTimedClientPolicy": 0,
-            "networkId": network_id,
-            "ssidIsolation": 1 if enable else 0,
-            "ssidIsolationMode": 1 if enable else 0,
-        }
-        return await self.send_request(url=url, payload=payload,action="ssid")
-        
+    ) -> dict:
+        """Active ou coupe l'isolation des clients. `ssid_name` n'est plus utilisé."""
+        changes = {"ssidIsolation": 1, "ssidIsolationMode": 1} if enable else {"ssidIsolation": 0, "ssidIsolationMode": 0}
+        return await self._change_ssid(network_id, ssid_id, **changes)
+
 
     # ============================================================
     # 4. CLIENTS

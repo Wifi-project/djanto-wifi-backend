@@ -52,6 +52,7 @@ class ProfilBase(Schema):
 
 class ProfilOutSchema(ProfilBase):
     slug:str
+    # status: str
 
     model_config = {"from_attributes": True}
 
