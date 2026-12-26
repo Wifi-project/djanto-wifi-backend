@@ -14,5 +14,5 @@ migration_*.py
 
 # Fichiers envoyés par les utilisateurs
 /media/
-
+staticfiles/
 celerybeat-schedule
