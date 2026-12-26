@@ -146,12 +146,11 @@ async def update_network_service(network:Network, data:dict[str,str]) -> Network
             message=f"erreur lors de la modification du ssid {response_ssid.get('data')}"
         )
 
-    db_network = await Network.objects.filter(slug=network.slug).afirst()
-    db_network.name = new_name
-    db_network.description = description
-    db_network.asave(update_fields=['name','description'])
+    network.name = new_name
+    network.description = description
+    await network.asave(update_fields=['name','description'])
 
-    return db_network
+    return network
 
 
 async def delete_network_service(network:Network) -> Network:

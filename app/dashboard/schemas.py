@@ -11,16 +11,6 @@ class PeriodOut(Schema):
     days: int
 
 
-class AmountCountOut(Schema):
-    amount: Decimal
-    count: int
-
-
-class TopItemOut(AmountCountOut):
-    slug: str | None = None
-    name: str | None = None
-
-
 # ------------------------------ Gérant ------------------------------ #
 
 class NetworkInfoOut(Schema):
@@ -31,32 +21,22 @@ class NetworkInfoOut(Schema):
     subscription_active: bool
     subscription_expire_at: date | None = None
     days_remaining: int
+    configuration_paid: bool
 
 
-class WalletOut(Schema):
+class NetworkCardsOut(Schema):
     balance: Decimal
-    commission_rate: Decimal
-
-
-class SalesOut(Schema):
-    today: AmountCountOut
-    month: AmountCountOut
-    period: AmountCountOut
-    all_time: AmountCountOut
+    total_voucher: int
+    generate_by_admin: int
+    buy_by_system: int
 
 
 class NetworkWithdrawalsOut(Schema):
-    paid_count: int
-    paid_amount: Decimal
-    net_received: Decimal
-    commission_paid: Decimal
-    processing_count: int
-    processing_amount: Decimal
-
-
-class VoucherStockOut(Schema):
-    available: int
-    sold: int
+    pending: int
+    processing: int
+    completed: int
+    failed: int
+    cancelled: int
 
 
 class DayAmountOut(Schema):
@@ -65,70 +45,57 @@ class DayAmountOut(Schema):
 
 
 class NetworkDashboardOut(Schema):
-    period: PeriodOut
     network: NetworkInfoOut
-    wallet: WalletOut
-    sales: SalesOut
+    cards: NetworkCardsOut
     withdrawals: NetworkWithdrawalsOut
-    vouchers: VoucherStockOut
     sales_by_day: list[DayAmountOut]
 
 
 # ---------------------------- Super admin ---------------------------- #
 
-class UsersStatsOut(Schema):
-    total: int
-    active: int
-    network_owners: int
-    new_in_period: int
+class AdminCardsOut(Schema):
+    total_amount: Decimal
+    total_amount_config: Decimal
+    total_amount_subscriptions: Decimal
+    total_amount_ticket: Decimal
 
 
-class NetworksStatsOut(Schema):
+class AdminNetworksOut(Schema):
     total: int
-    active_subscription: int
+    with_subscription: int
+    without_subscription: int
     blocked: int
-    wallet_total: Decimal = Field(..., description="Total dû aux gérants (somme des portefeuilles)")
 
 
-class PlatformSalesOut(Schema):
-    period: AmountCountOut
-    all_time: AmountCountOut
+class AdminUsersOut(Schema):
+    total: int
+    actif: int
+    network_owner: int
+    admin: int
 
 
-class RevenueOut(Schema):
-    commissions: Decimal = Field(..., description="Commissions prélevées sur les retraits payés")
-    subscriptions: Decimal
-    configurations: Decimal
-    total: Decimal
+class AdminWithdrawalsOut(Schema):
+    total: int
+    pending: int
+    processing: int
+    completed: int
+    cancelled: int
+    failed: int
 
 
-class PlatformRevenueOut(Schema):
-    period: RevenueOut
-    all_time: RevenueOut
-
-
-class PlatformWithdrawalsOut(Schema):
-    processing_count: int
-    processing_amount: Decimal
-    paid_in_period_count: int
-    paid_in_period_net_amount: Decimal
-
-
-class AdminDayOut(Schema):
+class AdminChartDayOut(Schema):
     date: date
-    sales: Decimal
-    revenue: Decimal
+    subscription: Decimal
+    ticket: Decimal
 
 
 class AdminDashboardOut(Schema):
+    cards: AdminCardsOut
+    networks: AdminNetworksOut
+    user: AdminUsersOut
+    windraw: AdminWithdrawalsOut
     period: PeriodOut
-    users: UsersStatsOut
-    networks: NetworksStatsOut
-    sales: PlatformSalesOut
-    revenue: PlatformRevenueOut
-    withdrawals: PlatformWithdrawalsOut
-    by_day: list[AdminDayOut]
-    top_networks: list[TopItemOut]
+    chart: list[AdminChartDayOut]
 
 
 # ------------------------- Santé des réseaux ------------------------- #

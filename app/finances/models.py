@@ -45,8 +45,7 @@ class Withdrawal(Base):
     failure_reason = models.CharField(max_length=500, null=True, blank=True)
     requested_at = models.DateTimeField(default=timezone.now)
     completed_at = models.DateTimeField(null=True, blank=True)
-    # Admin qui a accepté ou refusé le retrait. Vide tant que le retrait est en attente
-    # (obligatoire, il ferait échouer la création du retrait dans request_withdrawal).
+
     approve_by = models.ForeignKey(
         User, related_name="approved_withdrawals", on_delete=models.PROTECT, null=True, blank=True
     )

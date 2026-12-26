@@ -6,8 +6,8 @@ def generate_slug():
 
 class Base(models.Model):
     slug = models.CharField(max_length=40, default=generate_slug, unique=True)
-    created_at = models.DateField(auto_now=True)
-    update_at = models.DateField(auto_now_add=True)
+    created_at = models.DateField(auto_now_add=True)
+    update_at = models.DateField(auto_now=True)
 
     class Meta:
         abstract = True

@@ -1,11 +1,12 @@
 """
-Suivi des échecs sur les achats de vouchers :
-- paiements échoués ;
-- paiements réussis mais voucher non livré : aucun voucher attribué (génération
-  GDMS en échec) ou voucher attribué mais SMS non envoyé.
+Suivi des achats de tickets qui ont mal tourné.
 
-La relivraison réutilise `deliver_voucher`, idempotente : elle n'attribue jamais un
-second voucher et ne renvoie pas un SMS déjà parti.
+Trois cas :
+- payment_failed : le paiement a échoué (simple information) ;
+- no_voucher     : le client a payé mais n'a reçu aucun ticket ;
+- sms_not_sent   : un ticket a été attribué mais le SMS n'est pas parti.
+
+Pour les deux derniers cas, on peut relancer la livraison (redeliver_voucher).
 """
 from datetime import date
 
@@ -14,7 +15,7 @@ from django.db.models import Exists, OuterRef, Q
 from ninja.errors import HttpError
 
 from app.clients.models import Client
-from app.clients.services import VoucherGenerationError, deliver_voucher
+from app.clients.services import deliver_voucher
 from app.dashboard.services import resolve_period
 from app.gdms.models import Network
 from app.transactions.models import Transaction, TransactionStatus, TransactionType
@@ -22,29 +23,33 @@ from app.utils.pagination import paginate_queryset
 
 REDELIVERY_LOCK_SECONDS = 120
 
+# Les trois cas, appliqués sur les achats annotés par _purchases().
+PAYMENT_FAILED = Q(status=TransactionStatus.FAILED)
+NO_VOUCHER = Q(status=TransactionStatus.COMPLETED, has_voucher=False)
+SMS_NOT_SENT = Q(status=TransactionStatus.COMPLETED, has_voucher=True, sms_sent=False)
+
 
 def _purchases(network: Network | None):
+    """Achats de tickets (d'un réseau, ou de tous pour l'admin), avec has_voucher et sms_sent."""
     qs = Transaction.objects.filter(type=TransactionType.VOUCHER_PURCHASE).select_related("network", "profil")
-    return qs.filter(network=network) if network else qs
-
-
-def _undelivered(qs):
-    has_voucher = Client.objects.filter(transaction=OuterRef("pk"))
-    sms_sent = Client.objects.filter(transaction=OuterRef("pk"), sms_send=True)
-    return (
-        qs.filter(status=TransactionStatus.COMPLETED)
-        .annotate(has_voucher=Exists(has_voucher), sms_sent=Exists(sms_sent))
-        .filter(Q(has_voucher=False) | Q(sms_sent=False))
+    if network:
+        qs = qs.filter(network=network)
+    return qs.annotate(
+        has_voucher=Exists(Client.objects.filter(transaction=OuterRef("pk"))),
+        sms_sent=Exists(Client.objects.filter(transaction=OuterRef("pk"), sms_send=True)),
     )
 
 
-def _row(tx) -> dict:
+def _reason(tx) -> str:
     if tx.status == TransactionStatus.FAILED:
-        reason = "payment_failed"
-    elif not getattr(tx, "has_voucher", True):
-        reason = "no_voucher"
-    else:
-        reason = "sms_not_sent"
+        return "payment_failed"
+    if not tx.has_voucher:
+        return "no_voucher"
+    return "sms_not_sent"
+
+
+def _row(tx) -> dict:
+    reason = _reason(tx)
     return {
         "slug": tx.slug,
         "reason": reason,
@@ -68,54 +73,52 @@ def list_failures(
     page_num: int,
     page_size: int,
 ) -> dict:
-    """kind : 'payment' (paiements échoués), 'delivery' (vouchers non livrés) ou None (les deux)."""
-    if kind not in (None, "", "payment", "delivery"):
-        raise HttpError(400, "kind doit valoir 'payment' ou 'delivery'.")
+    """kind : 'payment' (paiements échoués), 'delivery' (tickets non livrés) ou vide (les deux)."""
     date_from, date_to = resolve_period(date_from, date_to)
     purchases = _purchases(network).filter(created_at__range=(date_from, date_to))
 
-    failed = purchases.filter(status=TransactionStatus.FAILED)
-    undelivered = _undelivered(purchases)
+    if kind == "payment":
+        wanted = PAYMENT_FAILED
+    elif kind == "delivery":
+        wanted = NO_VOUCHER | SMS_NOT_SENT
+    elif not kind:
+        wanted = PAYMENT_FAILED | NO_VOUCHER | SMS_NOT_SENT
+    else:
+        raise HttpError(400, "kind doit valoir 'payment' ou 'delivery'.")
 
+    no_voucher = purchases.filter(NO_VOUCHER).count()
+    sms_not_sent = purchases.filter(SMS_NOT_SENT).count()
     summary = {
-        "failed_payments": failed.count(),
-        "undelivered": undelivered.count(),
-        "no_voucher": undelivered.filter(has_voucher=False).count(),
-        "sms_not_sent": undelivered.filter(has_voucher=True, sms_sent=False).count(),
+        "failed_payments": purchases.filter(PAYMENT_FAILED).count(),
+        "undelivered": no_voucher + sms_not_sent,
+        "no_voucher": no_voucher,
+        "sms_not_sent": sms_not_sent,
     }
 
-    if kind == "payment":
-        qs = failed
-    elif kind == "delivery":
-        qs = undelivered
-    else:
-        has_voucher = Client.objects.filter(transaction=OuterRef("pk"))
-        qs = purchases.filter(
-            Q(pk__in=undelivered.values("pk")) | Q(status=TransactionStatus.FAILED)
-        ).annotate(has_voucher=Exists(has_voucher))
-
-    page = paginate_queryset(qs.order_by("-created_at", "-pk"), page_num, page_size)
+    page = paginate_queryset(purchases.filter(wanted).order_by("-created_at", "-pk"), page_num, page_size)
     page["result"] = [_row(tx) for tx in page["result"]]
     return {"period": {"date_from": date_from, "date_to": date_to}, "summary": summary, **page}
 
 
 def redeliver_voucher(transaction_slug: str, network: Network | None = None) -> dict:
-    """Relance la livraison (génération GDMS si besoin, puis SMS) d'un achat payé."""
+    """Relance la livraison d'un achat payé : attribue un ticket si besoin, puis envoie le SMS."""
     transaction = _purchases(network).filter(slug=transaction_slug).first()
     if not transaction:
         raise HttpError(404, "Achat introuvable.")
     if transaction.status != TransactionStatus.COMPLETED:
         raise HttpError(409, "Seul un achat payé peut être relivré.")
 
+    # Verrou : deux clics rapprochés ne lancent pas deux livraisons en même temps.
     lock = f"voucher-redelivery:{transaction.pk}"
     if not cache.add(lock, 1, REDELIVERY_LOCK_SECONDS):
         raise HttpError(409, "Une relivraison de cet achat est déjà en cours.")
     try:
-        result = deliver_voucher(transaction)
-    except VoucherGenerationError as exc:
-        raise HttpError(502, f"La génération du voucher sur GDMS a échoué : {exc}")
+        result = deliver_voucher(transaction)  # ne donne jamais un 2e ticket ni un 2e SMS
     finally:
         cache.delete(lock)
+
+    if result.get("status") == "error":
+        raise HttpError(502, result.get("message") or "La livraison du ticket a échoué.")
 
     voucher = Client.objects.filter(transaction=transaction).first()
     return {

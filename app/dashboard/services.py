@@ -60,17 +60,14 @@ def _period(date_from: date, date_to: date) -> dict:
 
 def network_dashboard(network: Network, date_from: date | None = None, date_to: date | None = None) -> dict:
     date_from, date_to = resolve_period(date_from, date_to)
-    today = timezone.localdate()
-    network = Network.objects.get(pk=network.pk)  # solde à jour
+    network = Network.objects.get(pk=network.pk) 
 
     sales = _paid(network=network, type=TransactionType.VOUCHER_PURCHASE)
     period_sales = sales.filter(created_at__range=(date_from, date_to))
-    paid = Q(status=WithdrawalStatus.COMPLETED)
-    # "En cours" = pas encore clôturé : en attente OU pris en charge (argent débité, pas encore payé).
-    processing = Q(status__in=[WithdrawalStatus.PENDING, WithdrawalStatus.PROCESSING])
+
+    voucher = Client.objects.filter(network=network).exclude(status=Client.CREATE)
 
     return {
-        "period": _period(date_from, date_to),
         "network": {
             "slug": network.slug,
             "name": network.name,
@@ -79,25 +76,20 @@ def network_dashboard(network: Network, date_from: date | None = None, date_to: 
             "subscription_active": network.subscription,
             "subscription_expire_at": network.subscription_expire_at,
             "days_remaining": network.days_remaining,
+            "configuration_paid": network.configuration_paid
         },
-        "wallet": {"balance": network.wallet_balance, "commission_rate": network.commission_rate},
-        "sales": {
-            "today": _total(sales.filter(created_at=today)),
-            "month": _total(sales.filter(created_at__gte=today.replace(day=1))),
-            "period": _total(period_sales),
-            "all_time": _total(sales),
+        "cards":{
+            'balance':  network.wallet_balance,
+            'total_voucher': voucher.count(),
+            'generate_by_admin': voucher.filter(generate=Client.OWNER).count(),
+            'buy_by_system': voucher.filter(status=Client.BUY, generate=Client.SYSTEME).count()
         },
         "withdrawals": Withdrawal.objects.filter(network=network).aggregate(
-            paid_count=Count("id", filter=paid),
-            paid_amount=_sum("amount", paid),
-            net_received=_sum("net_amount", paid),
-            commission_paid=_sum("commission_amount", paid),
-            processing_count=Count("id", filter=processing),
-            processing_amount=_sum("amount", processing),
-        ),
-        "vouchers": Client.objects.filter(network=network).aggregate(
-            available=Count("id", filter=Q(status=Client.VALIDE)),
-            sold=Count("id", filter=Q(status=Client.BUY)),
+            pending=Count("id", filter=Q(status= WithdrawalStatus.PENDING )),
+            processing =Count("id", filter=Q(status= WithdrawalStatus.PROCESSING )),
+            completed =Count("id", filter=Q(status= WithdrawalStatus.COMPLETED )),
+            failed =Count("id", filter=Q(status= WithdrawalStatus.FAILED )),
+            cancelled =Count("id", filter=Q(status= WithdrawalStatus.CANCELLED )),
         ),
         "sales_by_day": [
             {"date": d, "amount": amount}
@@ -110,73 +102,73 @@ def network_dashboard(network: Network, date_from: date | None = None, date_to: 
 #  Super admin
 # --------------------------------------------------------------------------- #
 
-def _revenue(in_period: Q, gains_in_period: Q) -> dict:
-    """Revenu de la plateforme = commissions sur retraits payés + abonnements + configurations."""
-    commissions = GainSysteme.objects.filter(gains_in_period).aggregate(amount=_sum("amount"))["amount"]
-    subscriptions = _total(_paid(type__in=(TransactionType.SUBSCRIPTION, TransactionType.SUBSCRIPTION_RENEWAL)).filter(in_period))["amount"]
-    configurations = _total(_paid(type=TransactionType.CONFIGURATION).filter(in_period))["amount"]
-    return {
-        "commissions": commissions,
-        "subscriptions": subscriptions,
-        "configurations": configurations,
-        "total": commissions + subscriptions + configurations,
-    }
-
 
 def admin_dashboard(date_from: date | None = None, date_to: date | None = None) -> dict:
     date_from, date_to = resolve_period(date_from, date_to)
     today = timezone.localdate()
+
+    transactions = (
+    _paid(type__in=[TransactionType.CONFIGURATION, TransactionType.SUBSCRIPTION])
+    .aggregate(
+            total_amount=_sum('receivedAmount'),
+            configuration_amount=_sum('receivedAmount', filter=Q(type=TransactionType.CONFIGURATION)),
+            subscription_amount=_sum('receivedAmount', filter=Q(type=TransactionType.SUBSCRIPTION)),
+        )
+    )
+
+    gains = GainSysteme.objects.aggregate(
+        total_amount=_sum('amount')
+    )
+
+    total_gains = transactions["total_amount"] + gains["total_amount"]
+
+    network = Network.objects.aggregate(
+        total=Count('id'),
+        with_subscription=Count(
+            'id',
+            filter=Q(subscription_expire_at__gte=today),
+        ),
+        without_subscription=Count(
+            'id',
+            filter=Q(subscription_expire_at__lt=today) | Q(subscription_expire_at__isnull=True),
+        ),
+        blocked=Count('id', filter=Q(admin_blocked=True)),
+    )
+
+    user = User.objects.aggregate(
+        total = Count('id'),
+        actif = Count('id',filter=Q(is_active=True)),
+        network_owner = Count('id', filter=Q(user_type=User.OWNERMICROTIK)),
+        admin = Count('id', filter=Q(user_type=User.ADMIN))
+    )
+
+    windraw = Withdrawal.objects.aggregate(
+        total = Count('id'),
+        pending = Count('id', filter=Q(status=WithdrawalStatus.PENDING)),
+        processing = Count('id', filter=Q(status=WithdrawalStatus.PROCESSING)),
+        completed = Count('id', filter=Q(status=WithdrawalStatus.COMPLETED)),
+        cancelled = Count('id', filter=Q(status=WithdrawalStatus.CANCELLED)),
+        failed = Count('id', filter=Q(status=WithdrawalStatus.FAILED))
+    )
+
+    # Graphique : montants encaissés par jour sur la période.
     in_period = Q(created_at__range=(date_from, date_to))
-    gains_in_period = Q(earned_at__date__range=(date_from, date_to))
-
-    sales = _paid(type=TransactionType.VOUCHER_PURCHASE)
-    platform = _paid(type__in=(
-        TransactionType.SUBSCRIPTION, TransactionType.SUBSCRIPTION_RENEWAL, TransactionType.CONFIGURATION,
-    ))
-    sales_days = _by_day(sales.filter(in_period), "created_at", date_from, date_to)
-    platform_days = _by_day(platform.filter(in_period), "created_at", date_from, date_to)
-    gain_days = _by_day(GainSysteme.objects.filter(gains_in_period), "earned_at", date_from, date_to, is_datetime=True)
-
-    networks = Network.objects.aggregate(
-        total=Count("id"),
-        active_subscription=Count("id", filter=Q(subscription_expire_at__gte=today)),
-        blocked=Count("id", filter=Q(admin_blocked=True)),
-        wallet_total=_sum("wallet_balance"),
-    )
-    # "En cours" = pas encore clôturé : en attente OU pris en charge (argent débité, pas encore payé).
-    processing = Q(status__in=[WithdrawalStatus.PENDING, WithdrawalStatus.PROCESSING])
-    paid_in_period = Q(status=WithdrawalStatus.COMPLETED, completed_at__date__range=(date_from, date_to))
-
-    top_networks = (
-        sales.filter(in_period, network__isnull=False)
-        .values("network__slug", "network__name")
-        .annotate(amount=_sum("amount"), count=Count("id"))
-        .order_by("-amount")[:TOP_LIMIT]
-    )
-
+    subscriptions_by_day = _by_day(_paid(type=TransactionType.SUBSCRIPTION).filter(in_period), "created_at", date_from, date_to)
+    tickets_by_day = _by_day(_paid(type=TransactionType.VOUCHER_PURCHASE).filter(in_period), "created_at", date_from, date_to)
+    
     return {
-        "period": _period(date_from, date_to),
-        "users": User.objects.aggregate(
-            total=Count("id"),
-            active=Count("id", filter=Q(is_active=True)),
-            network_owners=Count("id", filter=Q(user_type=User.OWNERMICROTIK)),
-            new_in_period=Count("id", filter=Q(date_joined__date__range=(date_from, date_to))),
-        ),
-        "networks": networks,
-        "sales": {"period": _total(sales.filter(in_period)), "all_time": _total(sales)},
-        "revenue": {"period": _revenue(in_period, gains_in_period), "all_time": _revenue(Q(), Q())},
-        "withdrawals": Withdrawal.objects.aggregate(
-            processing_count=Count("id", filter=processing),
-            processing_amount=_sum("amount", processing),
-            paid_in_period_count=Count("id", filter=paid_in_period),
-            paid_in_period_net_amount=_sum("net_amount", paid_in_period),
-        ),
-        "by_day": [
-            {"date": d, "sales": sales_days[d], "revenue": gain_days[d] + platform_days[d]}
-            for d in sales_days
-        ],
-        "top_networks": [
-            {"slug": r["network__slug"], "name": r["network__name"], "amount": r["amount"], "count": r["count"]}
-            for r in top_networks
+        "cards": {
+            'total_amount': total_gains,
+            'total_amount_config': transactions['configuration_amount'],
+            'total_amount_subscriptions': transactions['subscription_amount'],
+            'total_amount_ticket': gains['total_amount']
+        },
+        'networks': network,
+        'user':user,
+        'windraw':windraw,
+        'period': _period(date_from, date_to),
+        'chart': [
+            {"date": d, "subscription": subscriptions_by_day[d], "ticket": tickets_by_day[d]}
+            for d in subscriptions_by_day
         ],
     }

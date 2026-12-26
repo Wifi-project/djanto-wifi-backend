@@ -6,6 +6,7 @@ from django.utils import timezone
 from ninja.errors import HttpError
 
 from app.clients.models import Client
+from app.dashboard.schemas import AdminDashboardOut, NetworkDashboardOut
 from app.dashboard.services import admin_dashboard, network_dashboard
 from app.finances.models import GainSysteme, Withdrawal, WithdrawalStatus
 from app.gdms.models import Network, Profil
@@ -37,38 +38,31 @@ class DashboardTests(TestCase):
 
     def tx(self, network, type, status, amount, **extra):
         return Transaction.objects.create(
-            network=network, type=type, status=status, amount=Decimal(amount), payment_method="OM", **extra
+            network=network, type=type, status=status, amount=Decimal(amount), receivedAmount=Decimal(amount),
+            payment_method="OM", **extra
         )
 
     def test_network_dashboard_only_counts_own_completed_sales(self):
+        Client.objects.create(network=self.other, profil=self.profil, code="x", status=Client.VALIDE)
         data = network_dashboard(self.network)
-        self.assertEqual(data["sales"]["period"], {"amount": Decimal("2000"), "count": 2})
-        self.assertEqual(data["sales"]["today"]["count"], 2)
-        self.assertEqual(data["wallet"]["balance"], Decimal("3000"))
-        self.assertEqual(data["withdrawals"]["commission_paid"], Decimal("1500"))
-        self.assertEqual(data["withdrawals"]["net_received"], Decimal("8500"))
-        self.assertEqual(data["vouchers"], {"available": 1, "sold": 1})
+        NetworkDashboardOut.model_validate(data)
+        self.assertEqual(data["cards"], {
+            "balance": Decimal("3000"), "total_voucher": 2, "generate_by_admin": 0, "buy_by_system": 1,
+        })
+        self.assertEqual(data["withdrawals"]["completed"], 1)
         self.assertEqual(len(data["sales_by_day"]), 30)
         self.assertEqual(data["sales_by_day"][-1]["amount"], Decimal("2000"))
 
     def test_admin_dashboard(self):
-        old = self.tx(self.network, TransactionType.VOUCHER_PURCHASE, TransactionStatus.COMPLETED, "10000")
-        Transaction.objects.filter(pk=old.pk).update(created_at=timezone.localdate() - timedelta(days=400))
-
+        self.tx(self.network, TransactionType.SUBSCRIPTION, TransactionStatus.FAILED, "99999")
         data = admin_dashboard()
-        self.assertEqual(data["sales"]["period"], {"amount": Decimal("7000"), "count": 3})
-        self.assertEqual(data["sales"]["all_time"]["amount"], Decimal("17000"))
-        self.assertEqual(data["revenue"]["period"], {
-            "commissions": Decimal("1500"),
-            "subscriptions": Decimal("15000"),
-            "configurations": Decimal("950000"),
-            "total": Decimal("966500"),
-        })
-        self.assertEqual(data["top_networks"][0]["name"], "Zone B")
-        self.assertEqual(data["by_day"][-1], {"date": timezone.localdate(), "sales": Decimal("7000"), "revenue": Decimal("966500")})
+        AdminDashboardOut.model_validate(data)
+        self.assertEqual(data["cards"]["total_amount_subscriptions"], Decimal("15000"))
+        self.assertEqual(data["cards"]["total_amount_config"], Decimal("950000"))
+        self.assertEqual(data["cards"]["total_amount"], Decimal("966500"))
+        self.assertEqual(data["chart"][-1], {"date": timezone.localdate(), "subscription": Decimal("15000"), "ticket": Decimal("7000")})
         self.assertEqual(data["networks"]["total"], 2)
-        self.assertEqual(data["networks"]["wallet_total"], Decimal("3000"))
-        self.assertEqual(data["withdrawals"]["paid_in_period_net_amount"], Decimal("8500"))
+        self.assertEqual(data["windraw"]["completed"], 1)
 
     def test_invalid_period(self):
         today = timezone.localdate()

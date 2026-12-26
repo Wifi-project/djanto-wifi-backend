@@ -194,7 +194,6 @@ async def delete_network(request,network_slug:str) -> dict[str,str]:
 
 )
 def network_ssid(request,ssid_name):
-    # Le portail ne propose que les forfaits actifs.
     network = (
         Network.objects
         .prefetch_related(Prefetch('profils', queryset=Profil.objects.filter(status=Status.ACTIVE)))
