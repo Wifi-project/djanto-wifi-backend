@@ -22,7 +22,7 @@ python manage.py delete_permissions    # remove DB permissions no longer in the 
 
 # Tests (Django test runner). `app/` has no __init__.py, so bare `manage.py test`
 # and `manage.py test app.clients` find nothing: pass the tests module path.
-python manage.py test app.gdms.tests app.transactions.tests app.permissions.tests app.finances.tests app.dashboard.tests app.users.tests app.dashboard.tests_health_failures app.gdms.tests_invitations
+python manage.py test app.gdms.tests app.transactions.tests app.permissions.tests app.finances.tests app.dashboard.tests app.users.tests app.dashboard.tests_health_failures app.gdms.tests_invitations app.reports.tests
 python manage.py test app.transactions.tests.VoucherPurchaseWebhookTests.test_duplicate_webhook_does_not_credit_or_deliver_twice
 
 # Celery (broker: RabbitMQ via CELERY_BROKER_URL)
@@ -79,6 +79,8 @@ Permission codes are defined in `app/permissions/enum_permissions.py` (`Permissi
 **Devices (`gdms/services.py`):** adding a device already on the same GWN network but missing from the DB recovers it. Delete/reboot first check that every MAC belongs to the network, because GWN only checks the account. Adding a device in the Django admin goes through the same `create_gdms_service`; deleting there only removes the DB row.
 
 **Hotspot customization (`gdms/hotspot.py`):** managers send a portal customization request (one pending per network, logo re-encoded to WebP under `media/hotspot/`). Staff copy it to GDMS by hand and set its status in the Django admin.
+
+**Reports (`app/reports/`):** `POST /api/reports/network/{slug}/` (REPORT_CREATE, owner) creates a PENDING `Report` (one pending per network, and at most one non-failed report per network per day, else 429) and queues `reports.tasks.generate_report_task`. The worker reads every GWN voucher group created in the period (`vocherNum`/`usedVoucherNum`/`availableVoucherNum`), prices each group from our `Client.groupid` -> `profil.price` (groups unknown to the DB count as "Forfait inconnu" at 0), adds portal sales (completed VOUCHER_PURCHASE) and completed withdrawals, saves the totals and mails the requester. List/detail use REPORT_READ; the delete route is commented out for now (a deleted report would allow a second one the same day).
 
 **Signup:** `POST /api/users/register/` is public and always creates an inactive `OWNERMICROTIK` user, then emails an activation link without the password.
 

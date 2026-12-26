@@ -15,6 +15,7 @@ app.config_from_object('django.conf:settings', namespace='CELERY')
 app.conf.imports = (
     'app.clients.tasks',
     'app.subscriptions.tasks',
+    'app.reports.tasks',
 )
 
 app.conf.beat_schedule = {

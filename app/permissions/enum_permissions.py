@@ -162,6 +162,11 @@ class PermissionsEnum(str, Enum):
     SYSTEM_CONFIG_UPDATE = "system_config:update"
     WEBHOOK_MANAGE = "webhook:manage"
 
+    # --- Rapports de réseau ---
+    REPORT_CREATE = "report:create"
+    REPORT_READ = "report:read"
+    REPORT_DELETE = "report:delete"
+
 
     @classmethod
     def get_description(cls, code: str) -> str:
@@ -322,5 +327,10 @@ class PermissionsEnum(str, Enum):
             "system_config:read": "Consulter les paramètres globaux de la plateforme",
             "system_config:update": "Modifier les configurations systèmes de la plateforme",
             "webhook:manage": "Gérer et rejouer les notifications webhooks d'opérateurs",
+
+            # Rapports
+            "report:create": "Générer le rapport d'un réseau sur une période",
+            "report:read": "Consulter les rapports d'un réseau",
+            "report:delete": "Supprimer un rapport d'un réseau",
         }
         return descriptions.get(code, code.replace(':', ' ').replace('_', ' ').title())

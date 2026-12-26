@@ -4,6 +4,7 @@ from app.users.urls import user_router
 from app.gdms.urls import gdms
 from app.finances.urls import finances_router
 from app.dashboard.urls import dashboard_router
+from app.reports.urls import reports_router
 from app.clients.urls import client_router
 from app.subscriptions.urls import subscription
 from app.permissions.urls import permissions
@@ -25,3 +26,4 @@ api.add_router("/subscription/", subscription)
 api.add_router("/permissions/",permissions)
 api.add_router("/finances/", finances_router)
 api.add_router("/dashboard/", dashboard_router)
+api.add_router("/reports/", reports_router)

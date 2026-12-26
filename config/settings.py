@@ -55,6 +55,7 @@ INSTALLED_APPS = [
     'app.subscriptions',
     'app.permissions',
     'app.transactions',
+    'app.reports',
 ]
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
